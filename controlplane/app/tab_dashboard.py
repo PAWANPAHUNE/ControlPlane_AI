@@ -24,6 +24,35 @@ def _style(fig, **kw):
 
 _ED_WARN, _ED_FAIL = 0.20, 0.40   # DRIFT_SCORE_WARN/FAIL thresholds (entity_drift_agent.py)
 
+# Streamlit renders every tab on every rerun, so an uncached LangSmith lookup here
+# cost two API round-trips on EVERY click/message. A finished run's metrics never
+# change: cache non-empty results; retry empty ones (the trace may still be
+# uploading) at most every 20s.
+_LS_CACHE: Dict[str, Dict[str, Any]] = {}
+_LS_MISS: Dict[str, float] = {}
+
+
+def _run_metrics(run_id: Any) -> Dict[str, Any]:
+    import time
+
+    if not run_id:
+        return {}
+    rid = str(run_id)
+    if rid in _LS_CACHE:
+        return _LS_CACHE[rid]
+    if time.time() - _LS_MISS.get(rid, 0.0) < 20:
+        return {}
+    res = fetch_run_metrics(rid)
+    if res:
+        if len(_LS_CACHE) > 500:
+            _LS_CACHE.clear()
+        _LS_CACHE[rid] = res
+    else:
+        _LS_MISS[rid] = time.time()
+        if len(_LS_MISS) > 500:
+            _LS_MISS.clear()
+    return res
+
 
 def _render_entity_drift(state: Dict[str, Any]) -> None:
     """Full Entity-Drift panel: every computed value + visualisations. All numbers
@@ -186,7 +215,7 @@ def render_dashboard(state: Dict[str, Any], thread_id: str) -> None:
     else:
         st.caption("no LLM calls this query (cache hit or guardrail block)")
 
-    ls = fetch_run_metrics(state.get("langsmith_run_id"))
+    ls = _run_metrics(state.get("langsmith_run_id"))
     if ls:
         with st.expander("🔎 LangSmith run rollup"):
             if ls.get("run_url"):

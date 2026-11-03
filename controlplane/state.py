@@ -31,6 +31,7 @@ class ControlPlaneState(TypedDict, total=False):
     guarded_query: str             # after PII masking (what everything downstream uses)
     updated_query: str             # after a hallucination-retry rewrite or HITL enrichment
     conversation_id: str
+    cache_ns: Optional[str]        # semantic-cache namespace (signed-in user id) - isolates users
 
     # ---- Guardrails --------------------------------------------------------------
     guardrail_flags: List[str]     # e.g. ["pii:EMAIL", "pii:PHONE"]
@@ -150,7 +151,7 @@ class Stage:
 
 
 def new_state(query: str, conversation_id: str = "default",
-              forced_kb: Optional[str] = None) -> ControlPlaneState:
+              forced_kb: Optional[str] = None, cache_ns: Optional[str] = None) -> ControlPlaneState:
     """Build a fully-initialised state for a fresh query."""
     import time
 
@@ -159,6 +160,7 @@ def new_state(query: str, conversation_id: str = "default",
         guarded_query=query,
         updated_query=query,
         conversation_id=conversation_id,
+        cache_ns=cache_ns,
         guardrail_flags=[],
         blocked=False,
         block_reason=None,

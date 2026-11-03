@@ -93,5 +93,8 @@ def ragas_evaluate(question: str, answer: str, context_chunks: List[str] | str) 
         "unsupported_claims": [str(c) for c in (data.get("unsupported_claims") or [])][:8],
         "reasoning": f"faithfulness={faith:.2f} relevancy={rel:.2f} coverage={cov:.2f}",
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
-        "llm_call": meta.as_call_record(),
+        # meta_rec, not meta.as_call_record(): when the judge call raised, `meta`
+        # was never bound and this line threw NameError, which discarded the
+        # heuristic fallback scores computed just above.
+        "llm_call": meta_rec,
     }

@@ -17,6 +17,8 @@
 
 **[▶ Live demo](https://to-be-winners-2026-aic-uavcaeua3xyvqfyldh9kxw.streamlit.app)**  ·  **[Repository](https://github.com/Bhavesh-Verma-git/To-be-Winners-2026-AIC)**  ·  Built for the **Accenture AI Innovation Challenge 2026**
 
+**Hosting it:** free deployment on Hugging Face Spaces with Google / e-mail-code sign-in and private per-user history. See **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+
 </div>
 
 ---

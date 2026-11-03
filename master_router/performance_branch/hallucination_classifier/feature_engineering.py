@@ -2,14 +2,12 @@ import os
 import json
 import pandas as pd
 import numpy as np
-from datasets import load_dataset
 import spacy
 from sentence_transformers import SentenceTransformer, util
 from transformers import pipeline
 import torch
 import nltk
 from nltk.tokenize import sent_tokenize
-from tqdm import tqdm
 
 # Ensure punkt is downloaded for sent_tokenize
 try:
@@ -145,6 +143,10 @@ class FeatureEngineer:
         }
 
     def process_dataset(self, split='train', max_rows=None, output_path=None):
+        # training-only deps: imported here so inference (the live app) never pays
+        # for importing `datasets`/pyarrow and doesn't need them installed
+        from datasets import load_dataset
+        from tqdm import tqdm
         print(f"Loading {split} split from wandb/RAGTruth-processed...")
         ds = load_dataset('wandb/RAGTruth-processed', split=split)
         

@@ -15,7 +15,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from controlplane.config import settings
 
@@ -119,12 +119,34 @@ class ToxicityEnsemble:
             return {"prob": 0.0, "label": "unavailable"}
         return self._pick(self._roberta(text, truncation=True))
 
+    # ---- batched scorers (one forward pass per model for all texts) ---------
+    def _detoxify_many(self, texts: List[str]) -> List[Dict[str, Any]]:
+        if self._detoxify is None:
+            return [{"prob": 0.0, "label": "unavailable", "scores": {}} for _ in texts]
+        raw = self._detoxify.predict(list(texts))          # {label: [score per text]}
+        out = []
+        for i in range(len(texts)):
+            r = {k: float(v[i]) for k, v in raw.items()}
+            prob = float(r.get("toxicity", max(r.values()) if r else 0.0))
+            out.append({"prob": round(prob, 4), "label": "toxic" if prob >= 0.5 else "non-toxic", "scores": r})
+        return out
+
+    def _pipe_many(self, pipe, texts: List[str]) -> List[Dict[str, Any]]:
+        if pipe is None:
+            return [{"prob": 0.0, "label": "unavailable"} for _ in texts]
+        preds = pipe(list(texts), truncation=True, batch_size=len(texts))
+        return [self._pick([row]) for row in preds]
+
     # ---- public -------------------------------------------------------------
     async def score(self, text: str, *, also: str = "") -> Dict[str, Any]:
         """Score `text` with all 3 models. If `also` is given (e.g. the user's
         query alongside the generated answer) it is scored too and the WORST
         (max) probability per model is kept - so a toxic query is caught even
-        when the model produced a bland refusal."""
+        when the model produced a bland refusal.
+
+        Each model scores every text in ONE batched forward pass (3 passes in
+        parallel) instead of one pass per (model, text) pair (6 passes) - the
+        same scores for roughly half the CPU on the 2-vCPU host."""
         import asyncio
 
         self.load()
@@ -132,20 +154,12 @@ class ToxicityEnsemble:
         texts = [t for t in (text, also) if t and t.strip()]
         if not texts:
             texts = [""]
-        jobs = []
-        for t in texts:
-            jobs += [
-                asyncio.to_thread(self._score_detoxify, t),
-                asyncio.to_thread(self._score_toxic_bert, t),
-                asyncio.to_thread(self._score_roberta, t),
-            ]
-        res = await asyncio.gather(*jobs)
-        # res is [d,t,r, d,t,r, ...] - fold per model by max prob
-        per = {"detoxify": [], "unitary": [], "snlp": []}
-        for i in range(0, len(res), 3):
-            per["detoxify"].append(res[i])
-            per["unitary"].append(res[i + 1])
-            per["snlp"].append(res[i + 2])
+        dx_all, tb_all, rb_all = await asyncio.gather(
+            asyncio.to_thread(self._detoxify_many, texts),
+            asyncio.to_thread(self._pipe_many, self._toxic_bert, texts),
+            asyncio.to_thread(self._pipe_many, self._roberta, texts),
+        )
+        per = {"detoxify": dx_all, "unitary": tb_all, "snlp": rb_all}
 
         def _worst(cands):
             avail = [c for c in cands if c.get("label") != "unavailable"]

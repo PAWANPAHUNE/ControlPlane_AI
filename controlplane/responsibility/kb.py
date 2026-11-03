@@ -128,7 +128,23 @@ class ResponsibilityKB:
         try:
             from controlplane.responsibility.neo4j_util import get_driver
 
-            self._neo4j = get_driver(verify=True)
+            drv = get_driver(verify=True)
+            if drv is None:
+                self._neo4j = None
+                return
+            # An EMPTY graph returns nothing for every query, so each query just
+            # paid Neo4j round-trips before falling back to the cached triples
+            # anyway. Only use Neo4j when it actually holds the Entity graph
+            # (populate it with: python -m controlplane.scripts.load_neo4j).
+            with drv.session(database=settings.neo4j_database) as s:
+                rec = s.run("MATCH (n:Entity) RETURN count(n) AS c").single()
+            if not rec or int(rec["c"]) == 0:
+                print("[controlplane] Neo4j reachable but has no Entity graph - using the cached "
+                      "graph_triples.json (run `python -m controlplane.scripts.load_neo4j` to populate).")
+                drv.close()
+                self._neo4j = None
+                return
+            self._neo4j = drv
         except Exception:
             self._neo4j = None
 
@@ -186,19 +202,24 @@ class ResponsibilityKB:
 
         if self._neo4j is not None:
             try:
+                # ONE round-trip for all tokens (was one sequential query per
+                # token: 20-60 round-trips, 1.7-3 s per query). Chunks are ranked
+                # by how many distinct query tokens hit them - previously the
+                # order was whatever order a Python set iterated the tokens in.
+                toks = sorted({t.lower() for t in re.findall(r"\w+", query) if len(t) > 3})[:64]
                 cypher = (
-                    "MATCH (n:Entity) WHERE toLower(n.name) CONTAINS $t "
-                    "OR toLower(coalesce(n.law_or_article,'')) CONTAINS $t "
-                    "RETURN DISTINCT n.chunk_id AS cid LIMIT $lim"
+                    "UNWIND $toks AS t "
+                    "MATCH (n:Entity) WHERE toLower(n.name) CONTAINS t "
+                    "OR toLower(coalesce(n.law_or_article,'')) CONTAINS t "
+                    "WITH n.chunk_id AS cid, count(DISTINCT t) AS hits WHERE cid IS NOT NULL "
+                    "RETURN cid ORDER BY hits DESC LIMIT $lim"
                 )
-                with self._neo4j.session(database=settings.neo4j_database) as s:
-                    for tok in {t.lower() for t in re.findall(r"\w+", query) if len(t) > 3}:
-                        for rec in s.run(cypher, t=tok, lim=k):
+                if toks:
+                    with self._neo4j.session(database=settings.neo4j_database) as s:
+                        for rec in s.run(cypher, toks=toks, lim=k):
                             cid = rec["cid"]
                             if cid and cid not in matched:
                                 matched.append(cid)
-                        if len(matched) >= k:
-                            break
             except Exception:
                 pass
 

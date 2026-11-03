@@ -46,3 +46,7 @@ readme_pdf.html
 *.log
 .DS_Store
 
+
+# ---- deployment / local runtime ----
+.streamlit/secrets.toml
+.data/

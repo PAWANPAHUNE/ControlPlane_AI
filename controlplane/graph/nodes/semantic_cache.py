@@ -13,7 +13,7 @@ from controlplane.state import Stage
 def semantic_cache_node(state: Dict[str, Any]) -> Dict[str, Any]:
     query = state.get("guarded_query") or state.get("original_query", "")
     forced = (state.get("forced_kb") or "").strip()
-    hit = get_cache().lookup(query)
+    hit = get_cache(state.get("cache_ns")).lookup(query)   # per-user namespace
 
     # Same pipeline for normal and manual mode. Only difference: if a KB was
     # forced, a cache entry that came from a DIFFERENT KB must not be served.

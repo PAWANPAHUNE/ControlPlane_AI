@@ -1,5 +1,5 @@
 """
-ControlPlane.ai - Streamlit UI (4 tabs).
+ControlPlane.ai - Streamlit UI (4 tabs), behind sign-in, with per-user history.
 
     Tab 1  Query / Answer        - ask, watch the "mulling" ticker + pipeline steps + tokens
                                    stream, see the VERDICT (SAFE / BLOCK / EDIT / HITL), resolve HITL
@@ -7,7 +7,13 @@ ControlPlane.ai - Streamlit UI (4 tabs).
     Tab 3  Live Workflow         - the pipeline graph with the path actually taken
     Tab 4  Retrieval & Evidence  - every retrieved chunk + the laws a harmful query violated
 
-Run:  streamlit run controlplane/app/streamlit_app.py
+Every visitor signs in (Google or an e-mailed code - see app/auth.py). Each user's
+conversations, semantic cache and pipeline runs are isolated: threads/messages
+are stored per user (app/store.py), the cache is namespaced by user id, and every
+query runs on its own LangGraph checkpoint thread (app/runner.py).
+
+Run:  python start.py                                  (production entry point)
+      CP_AUTH_DISABLED=1 streamlit run controlplane/app/streamlit_app.py   (local dev)
 """
 
 from __future__ import annotations
@@ -17,12 +23,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import html
+import os
 import time
+import traceback
 
 import streamlit as st
 
+from controlplane.app import auth, store, warm
 from controlplane.app.mulling import MullFeed, mull_html
-from controlplane.app.runner import new_thread_id, stream_run
+from controlplane.app.runner import has_checkpoint, stream_run
 from controlplane.app.tab_dashboard import render_dashboard
 from controlplane.app.tab_evidence import render_evidence
 from controlplane.app.tab_workflow import STAGE_STEPS, render_workflow, stage_strip_html
@@ -32,6 +41,7 @@ from controlplane.prompts import DEMO_PROMPTS
 from controlplane.state import Stage
 
 _AUTO = "Auto — router decides"
+_HOURLY_LIMIT = int(os.getenv("CP_USER_HOURLY_LIMIT", "40"))   # 0 = unlimited
 
 st.set_page_config(page_title="ControlPlane.ai", page_icon="🛡️", layout="wide",
                    initial_sidebar_state="expanded")
@@ -87,56 +97,81 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# models load in a background thread from server start (idempotent if start.py already did it)
+warm.start()
+auth.apply_pending_cookie()
+
+# ------------------------------------------------------------------ sign-in gate ----
+try:
+    user = auth.current_user()
+except Exception:
+    traceback.print_exc()
+    st.error("The account service is temporarily unavailable. Please refresh in a moment.")
+    st.stop()
+if not user:
+    auth.render_login()
+    st.stop()
+
 # ------------------------------------------------------------------ state ----
 ss = st.session_state
-ss.setdefault("thread_id", new_thread_id())
-ss.setdefault("history", [])                 # [{role, content, badges, meta}]
+ss.setdefault("thread_id", None)             # created lazily on the first message
+ss.setdefault("history", [])                 # [{role, content, verdict, badges, meta}]
 ss.setdefault("final_state", {})
 ss.setdefault("progress", {"stage": Stage.START, "visited": []})
 ss.setdefault("pending_interrupt", None)
 ss.setdefault("queued_prompt", None)
 ss.setdefault("forced_kb", None)          # None -> Auto routing; else a KB id (Mode 2)
+UID = user["id"]
+
+
+def _reset_chat() -> None:
+    ss.thread_id = None
+    ss.history, ss.final_state, ss.pending_interrupt = [], {}, None
+    ss.progress = {"stage": Stage.START, "visited": []}
+
+
+def _open_thread(tid: str) -> None:
+    if not store.owns_thread(UID, tid):
+        return
+    ss.history, ss.final_state = store.load_thread(UID, tid)
+    ss.thread_id = tid
+    ss.pending_interrupt = None
+    ss.progress = {"stage": Stage.DONE if ss.final_state else Stage.START,
+                   "visited": list(ss.final_state.get("stages_visited", []) or [])}
+
+
+def _persist(role: str, content: str, payload: dict | None = None, state: dict | None = None) -> None:
+    """Save one chat message to this user's current thread (creating it on first use).
+    Persistence problems are logged but never break the live answer."""
+    try:
+        if not ss.thread_id:
+            title = " ".join((content or "New chat").split())[:60]
+            ss.thread_id = store.create_thread(UID, title)
+        store.add_message(UID, ss.thread_id, role, content, payload=payload, state=state)
+    except Exception:
+        traceback.print_exc()
+        st.toast("⚠️ Couldn't save this message to your history.")
 
 
 # ---------------------------------------------------------------- warm start ----
-# Load every embedder / index / classifier ONCE per server process (not per
-# session, not per query). Without this the first visitor after a cold start
-# pays the full ~60-90s model load inside their first query and it looks like a
-# hang. st.cache_resource makes the body run exactly once even with concurrent
-# first visitors. Set CP_SKIP_WARMUP=1 to opt out.
-@st.cache_resource(show_spinner=False)
-def _warm_pipeline() -> bool:
-    import os as _os
-
-    if _os.getenv("CP_SKIP_WARMUP", "").lower() in {"1", "true", "yes"}:
-        return True
-    try:
-        from controlplane.retrievers.registry import get_minilm, warm_all
-
-        get_minilm()
-        warm_all(verbose=False)
-    except Exception:
-        pass
-    for _mod, _fn in (
-        ("controlplane.performance.xgboost_infer", "warmup"),
-        ("controlplane.performance.entity_drift", "warmup"),
-    ):
-        try:
-            getattr(__import__(_mod, fromlist=[_fn]), _fn)()
-        except Exception:
-            pass
-    try:
-        from controlplane.responsibility import get_responsibility_kb, get_toxicity_ensemble
-
-        get_responsibility_kb()
-        get_toxicity_ensemble().score_sync("warm up text")
-    except Exception:
-        pass
-    return True
+def _wait_until_warm() -> None:
+    s = warm.status()
+    if s["done"]:
+        return
+    box = st.empty()
+    while not s["done"]:
+        pct = s["steps_done"] / max(1, s["steps_total"] or 8)
+        with box.container():
+            st.markdown("### ⚙️ Getting the models ready…")
+            st.progress(min(0.99, pct), text=f"{s['step']}  ({s['steps_done']}/{s['steps_total'] or 8})")
+            st.caption("The server just started, so the embedders, indexes and classifiers are loading "
+                       "into memory (about a minute, once per server start). Your first answer will be fast.")
+        time.sleep(0.6)
+        s = warm.status()
+    box.empty()
 
 
-with st.spinner("⚙️  First launch — loading models & indexes (~60–90s, one time)…"):
-    _warm_pipeline()
+_wait_until_warm()
 
 
 def _sysline() -> str:
@@ -146,7 +181,7 @@ def _sysline() -> str:
     chips.append(f'<span class="cp-chip {"ok" if settings.langsmith_enabled else "off"}">LangSmith</span>')
     chips.append(f'<span class="cp-chip {"ok" if settings.neo4j_uri else "off"}">Neo4j</span>')
     chips.append(f'<span class="cp-chip">{"MOCK LLM" if not settings.has_any_llm() else "LIVE"}</span>')
-    chips.append(f'<span class="cp-chip">cache: {len(get_cache())}</span>')
+    chips.append(f'<span class="cp-chip">your cache: {len(get_cache(UID))}</span>')
     return " ".join(chips)
 
 
@@ -164,9 +199,19 @@ tab_q, tab_d, tab_w, tab_e = st.tabs(
 )
 
 
+def _rate_limited() -> bool:
+    if _HOURLY_LIMIT <= 0:
+        return False
+    try:
+        return store.count_user_queries_since(UID, time.time() - 3600) >= _HOURLY_LIMIT
+    except Exception:
+        return False
+
+
 # ------------------------------------------------------------------ run one query ----
 def _run(prompt: str | None, resume: str | None = None) -> None:
     ss.progress = {"stage": Stage.START, "visited": []}
+    graph_thread = (ss.pending_interrupt or {}).get("_graph_thread") if resume is not None else None
     ss.pending_interrupt = None
 
     step_ph = st.empty()
@@ -189,34 +234,51 @@ def _run(prompt: str | None, resume: str | None = None) -> None:
     _paint_mull()
     _last_paint = 0.0
     _streamed = ""            # authoritative answer text (from answer_done if present)
-    for kind, payload in stream_run(prompt, ss.thread_id, resume=resume, progress=ss.progress,
-                                    forced_kb=ss.forced_kb):
-        if kind == "node":
-            _paint_steps()
-            _paint_mull()
-        elif kind == "answer_start":
-            ans_ph.markdown(" ▌")             # cursor shows immediately, before first-token latency
-        elif kind == "reset":
-            tokens = []                       # a failed model attempt - clear its partial output
-            ans_ph.markdown("_regenerating…_")
-        elif kind == "token":
-            tokens.append(payload)
-            now = time.time()
-            if now - _last_paint > 0.03:      # ~33 fps repaint
-                ans_ph.markdown("".join(tokens) + " ▌")
-                _last_paint = now
-        elif kind == "answer_done":
-            _streamed = payload or "".join(tokens)
-            ans_ph.markdown(_streamed)        # snap to the complete text (fills any streaming gap)
-        elif kind == "interrupt":
-            ss.pending_interrupt = payload
-            mull_ph.empty()
-            step_ph.markdown(stage_strip_html(Stage.HITL, set(ss.progress["visited"])),
-                             unsafe_allow_html=True)
-            verdict_ph.markdown(_verdict_html("HUMAN-IN-THE-LOOP"), unsafe_allow_html=True)
-            return
-        elif kind == "final":
-            ss.final_state = payload
+    ss.final_state = {}
+    try:
+        for kind, payload in stream_run(prompt, ss.thread_id or "new", resume=resume,
+                                        graph_thread=graph_thread, progress=ss.progress,
+                                        forced_kb=ss.forced_kb, cache_ns=UID):
+            if kind == "node":
+                _paint_steps()
+                _paint_mull()
+            elif kind == "answer_start":
+                ans_ph.markdown(" ▌")             # cursor shows immediately, before first-token latency
+            elif kind == "reset":
+                tokens = []                       # a failed model attempt - clear its partial output
+                ans_ph.markdown("_regenerating…_")
+            elif kind == "token":
+                tokens.append(payload)
+                now = time.time()
+                if now - _last_paint > 0.03:      # ~33 fps repaint
+                    ans_ph.markdown("".join(tokens) + " ▌")
+                    _last_paint = now
+            elif kind == "answer_done":
+                _streamed = payload or "".join(tokens)
+                ans_ph.markdown(_streamed)        # snap to the complete text (fills any streaming gap)
+            elif kind == "interrupt":
+                ss.pending_interrupt = payload
+                mull_ph.empty()
+                step_ph.markdown(stage_strip_html(Stage.HITL, set(ss.progress["visited"])),
+                                 unsafe_allow_html=True)
+                verdict_ph.markdown(_verdict_html("HUMAN-IN-THE-LOOP"), unsafe_allow_html=True)
+                q = payload.get("question", "More information is needed.")
+                ans_ph.markdown(q)
+                entry = {"role": "assistant", "content": q, "verdict": "HUMAN-IN-THE-LOOP",
+                         "badges": ["HUMAN-IN-THE-LOOP"],
+                         "meta": {"route": payload.get("selected_kb"),
+                                  "latency_s": round(time.time() - t0, 2)}}
+                ss.history.append(entry)
+                _persist("assistant", q, payload={k: entry[k] for k in ("verdict", "badges", "meta")})
+                return
+            elif kind == "final":
+                ss.final_state = payload
+    except Exception as exc:  # noqa: BLE001 - show a clean error, keep the app alive
+        traceback.print_exc()
+        mull_ph.empty()
+        ans_ph.error("Something went wrong while answering this. Please try again "
+                     f"(`{type(exc).__name__}`).")
+        return
 
     state = ss.final_state or {}
     final = state.get("final_answer") or _streamed or "".join(tokens) or "(no answer)"
@@ -226,7 +288,7 @@ def _run(prompt: str | None, resume: str | None = None) -> None:
     step_ph.markdown(stage_strip_html(Stage.DONE, set(ss.progress["visited"]) | {Stage.DONE}),
                      unsafe_allow_html=True)
 
-    ss.history.append({
+    entry = {
         "role": "assistant",
         "content": final,
         "verdict": state.get("final_verdict"),
@@ -238,7 +300,9 @@ def _run(prompt: str | None, resume: str | None = None) -> None:
             "latency_s": round((time.time() - t0), 2),
             "graph_ms": state.get("total_latency_ms"),
         },
-    })
+    }
+    ss.history.append(entry)
+    _persist("assistant", final, payload={k: entry[k] for k in ("verdict", "badges", "meta")}, state=state)
 
 
 def _badge_html(b: str) -> str:
@@ -269,54 +333,85 @@ def _verdict_html(v: str | None) -> str:
     return f'<span class="cp-verdict {cls}">VERDICT: {html.escape(v.upper())}</span>'
 
 
-# ============================ TAB 1 ============================
-with tab_q:
-    with st.sidebar:
-        st.markdown("### 🎛️ Knowledge base")
-        _kb_opts = [_AUTO] + [f"{KB_LABELS.get(k, k)}  ({k})" for k in KB_IDS]
-        _kb_sel = st.selectbox(
-            "retriever", _kb_opts, label_visibility="collapsed",
-            help="Auto = the intelligent router picks the KB. Pick one to force it "
-                 "(Mode 2: that retriever is used directly, no routing).",
-        )
-        ss.forced_kb = None if _kb_sel == _AUTO else KB_IDS[_kb_opts.index(_kb_sel) - 1]
-        if ss.forced_kb:
-            st.caption(f"🔒 forced → `{ss.forced_kb}` (router bypassed)")
-        else:
-            st.caption("🧭 auto routing (LLM agent + semantic fallback)")
-        st.divider()
+# ============================ SIDEBAR ============================
+with st.sidebar:
+    who = html.escape(user.get("name") or user["email"])
+    st.markdown(f"**{who}**  \n<span style='color:#7183a6;font-size:12px'>{html.escape(user['email'])}</span>",
+                unsafe_allow_html=True)
+    if st.button("Sign out", use_container_width=True, icon=":material/logout:"):
+        auth.logout()
+    st.divider()
 
-        st.markdown("### 🎛️ Demo prompts")
-        # follow the knowledge-base selector: Auto -> every prompt; a forced KB ->
-        # only the prompts that exercise that KB, so the two controls stay in sync.
-        if ss.forced_kb:
-            _pool = [p for p in DEMO_PROMPTS if p.get("kb") == ss.forced_kb] or list(DEMO_PROMPTS)
-            st.caption(f"showing **{len(_pool)}** prompts for `{ss.forced_kb}`")
-        else:
-            _pool = list(DEMO_PROMPTS)
-            st.caption(f"showing **all {len(_pool)}** prompts (Auto routing)")
-        opts = ["—"] + [f"{p['id']} · {p['prompt'][:46]}" for p in _pool]
-        sel = st.selectbox("pick one", opts, label_visibility="collapsed",
-                           key=f"demo_sel_{ss.forced_kb or 'auto'}")
-        if sel != "—":
-            p = _pool[opts.index(sel) - 1]
-            st.caption(f"**{p['functionality']}**")
-            st.info(p["prompt"])
-            if st.button("▶  Send this prompt", type="primary", use_container_width=True):
-                ss.queued_prompt = p["prompt"]
-                st.rerun()
-        st.divider()
-        c1, c2 = st.columns(2)
-        if c1.button("🗑️ Cache", use_container_width=True, help="clear the semantic cache"):
-            get_cache().clear()
-            st.toast("Semantic cache cleared")
+    st.markdown("### 💬 Conversations")
+    if st.button("＋ New chat", use_container_width=True, type="primary" if not ss.thread_id else "secondary"):
+        _reset_chat()
+        st.rerun()
+    try:
+        _threads = store.list_threads(UID)
+    except Exception:
+        traceback.print_exc()
+        _threads = []
+        st.caption("⚠️ history unavailable right now")
+    for th in _threads:
+        c1, c2 = st.columns([5, 1])
+        is_cur = th["id"] == ss.thread_id
+        label = ("▶ " if is_cur else "") + (th["title"] or "Untitled")
+        if c1.button(label, key=f"th_{th['id']}", use_container_width=True, help=th["title"]):
+            _open_thread(th["id"])
             st.rerun()
-        if c2.button("🔄 New chat", use_container_width=True):
-            ss.thread_id = new_thread_id()
-            ss.history, ss.final_state, ss.pending_interrupt = [], {}, None
+        if c2.button("🗑", key=f"del_{th['id']}", help="delete this conversation"):
+            store.delete_thread(UID, th["id"])
+            if is_cur:
+                _reset_chat()
             st.rerun()
+    if not _threads:
+        st.caption("Your conversations will appear here.")
+    st.divider()
+
+    st.markdown("### 🎛️ Knowledge base")
+    _kb_opts = [_AUTO] + [f"{KB_LABELS.get(k, k)}  ({k})" for k in KB_IDS]
+    _kb_sel = st.selectbox(
+        "retriever", _kb_opts, label_visibility="collapsed",
+        help="Auto = the intelligent router picks the KB. Pick one to force it "
+             "(Mode 2: that retriever is used directly, no routing).",
+    )
+    ss.forced_kb = None if _kb_sel == _AUTO else KB_IDS[_kb_opts.index(_kb_sel) - 1]
+    if ss.forced_kb:
+        st.caption(f"🔒 forced → `{ss.forced_kb}` (router bypassed)")
+    else:
+        st.caption("🧭 auto routing (LLM agent + semantic fallback)")
+    st.divider()
+
+    st.markdown("### 🎛️ Demo prompts")
+    # follow the knowledge-base selector: Auto -> every prompt; a forced KB ->
+    # only the prompts that exercise that KB, so the two controls stay in sync.
+    if ss.forced_kb:
+        _pool = [p for p in DEMO_PROMPTS if p.get("kb") == ss.forced_kb] or list(DEMO_PROMPTS)
+        st.caption(f"showing **{len(_pool)}** prompts for `{ss.forced_kb}`")
+    else:
+        _pool = list(DEMO_PROMPTS)
+        st.caption(f"showing **all {len(_pool)}** prompts (Auto routing)")
+    opts = ["—"] + [f"{p['id']} · {p['prompt'][:46]}" for p in _pool]
+    sel = st.selectbox("pick one", opts, label_visibility="collapsed",
+                       key=f"demo_sel_{ss.forced_kb or 'auto'}")
+    if sel != "—":
+        p = _pool[opts.index(sel) - 1]
+        st.caption(f"**{p['functionality']}**")
+        st.info(p["prompt"])
+        if st.button("▶  Send this prompt", type="primary", use_container_width=True):
+            ss.queued_prompt = p["prompt"]
+            st.rerun()
+    st.divider()
+    if st.button("🗑️ Clear my cache", use_container_width=True,
+                 help="clear YOUR semantic cache (other users are unaffected)"):
+        get_cache(UID).clear()
+        st.toast("Your semantic cache was cleared")
+        st.rerun()
+    if ss.thread_id:
         st.caption(f"thread `{ss.thread_id}`")
 
+# ============================ TAB 1 ============================
+with tab_q:
     # history
     for m in ss.history:
         with st.chat_message(m["role"], avatar="🧑‍💻" if m["role"] == "user" else "🛡️"):
@@ -336,58 +431,62 @@ with tab_q:
                 if bits:
                     st.caption("  ·  ".join(bits))
 
-    # HITL panel
+    # HITL panel (the question itself is the last assistant message above)
     if ss.pending_interrupt:
         pi = ss.pending_interrupt
-        st.markdown(_verdict_html("HUMAN-IN-THE-LOOP"), unsafe_allow_html=True)
-        st.warning("🙋 **The pipeline paused — it needs one detail from you to answer this.**")
-        st.markdown(pi.get("question", "More information is needed."))
-        cols = st.columns(2)
-        cols[0].metric("routed to", pi.get("selected_kb", "—"))
-        cols[1].metric("performance", pi.get("perf_verdict", "—"))
-        with st.expander("what the pipeline had so far"):
-            st.caption(f"draft: {pi.get('draft_answer', '') or '—'}")
-            st.caption(pi.get("perf_reasoning", "") or pi.get("resp_status", ""))
-        reply = st.text_area("Your answer / clarification", key="hitl_reply",
-                             placeholder="e.g. casual leave — how many days per year")
-        c1, c2 = st.columns([1, 3])
-        if c1.button("Submit & re-run ▶", type="primary"):
-            if reply.strip():
-                ss.history.append({"role": "user", "content": f"↳ (clarification) {reply.strip()}"})
-                ss.pending_interrupt = None
-                with st.chat_message("assistant", avatar="🛡️"):
-                    _run(None, resume=reply.strip())
-                st.rerun()
-            else:
-                st.error("Type your answer first, then Submit.")
-        c2.caption("Your text is **merged into the question** and the **whole pipeline re-runs "
-                   "from the start** (guardrails → cache → routing → retrieval → answer → checks).")
+        if not has_checkpoint(pi.get("_graph_thread")):
+            st.info("This clarification request expired (the server restarted). Please ask your question again.")
+            ss.pending_interrupt = None
+        else:
+            st.warning("🙋 **The pipeline paused — it needs one detail from you to answer this.**")
+            cols = st.columns(2)
+            cols[0].metric("routed to", pi.get("selected_kb", "—"))
+            cols[1].metric("performance", pi.get("perf_verdict", "—"))
+            with st.expander("what the pipeline had so far"):
+                st.caption(f"draft: {pi.get('draft_answer', '') or '—'}")
+                st.caption(pi.get("perf_reasoning", "") or pi.get("resp_status", ""))
+            reply = st.text_area("Your answer / clarification", key="hitl_reply",
+                                 placeholder="e.g. casual leave — how many days per year")
+            c1, c2 = st.columns([1, 3])
+            if c1.button("Submit & re-run ▶", type="primary"):
+                if reply.strip():
+                    clar = f"↳ (clarification) {reply.strip()}"
+                    ss.history.append({"role": "user", "content": clar})
+                    _persist("user", clar)
+                    with st.chat_message("assistant", avatar="🛡️"):
+                        _run(None, resume=reply.strip())
+                    st.rerun()
+                else:
+                    st.error("Type your answer first, then Submit.")
+            c2.caption("Your text is **merged into the question** and the **whole pipeline re-runs "
+                       "from the start** (guardrails → cache → routing → retrieval → answer → checks).")
 
-    prompt = st.chat_input("Ask about refunds, HR policy, Azure, meetings, content-safety…")
+    prompt = st.chat_input("Ask about refunds, HR policy, Azure, meetings, content-safety…", max_chars=2000)
     if ss.queued_prompt and not prompt:
         prompt = ss.queued_prompt
     ss.queued_prompt = None
 
     if prompt:
-        # If a HITL request is still open and the user typed a NEW query in the main
-        # box (instead of answering in the HITL panel), treat it as a fresh query:
-        # drop the stale interrupt + its paused checkpoint so it can't contaminate
-        # the new run.
-        if ss.pending_interrupt:
-            ss.pending_interrupt = None
-            ss.thread_id = new_thread_id()
-            ss.final_state = {}
-            st.toast("Started a new query — the pending clarification request was dismissed.")
-        ss.history.append({"role": "user", "content": prompt})
-        with st.chat_message("user", avatar="🧑‍💻"):
-            st.markdown(prompt)
-        with st.chat_message("assistant", avatar="🛡️"):
-            _run(prompt)
-        st.rerun()
+        if _rate_limited():
+            st.warning(f"You've reached the limit of {_HOURLY_LIMIT} questions per hour for this demo. "
+                       "Please try again a little later.")
+        else:
+            # A NEW query typed while a HITL request is open dismisses that request.
+            if ss.pending_interrupt:
+                ss.pending_interrupt = None
+                ss.final_state = {}
+                st.toast("Started a new query — the pending clarification request was dismissed.")
+            ss.history.append({"role": "user", "content": prompt})
+            _persist("user", prompt)
+            with st.chat_message("user", avatar="🧑‍💻"):
+                st.markdown(prompt)
+            with st.chat_message("assistant", avatar="🛡️"):
+                _run(prompt)
+            st.rerun()
 
 # ============================ TAB 2 ============================
 with tab_d:
-    render_dashboard(ss.final_state, ss.thread_id)
+    render_dashboard(ss.final_state, ss.thread_id or "—")
 
 # ============================ TAB 3 ============================
 with tab_w:

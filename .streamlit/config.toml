@@ -1,0 +1,23 @@
+[server]
+headless = true
+maxUploadSize = 5
+enableStaticServing = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "type"
+
+[runner]
+fastReruns = true
+
+# The app's custom CSS is designed for a dark UI; pin the theme so visitors whose
+# browser prefers light mode don't get dark text on the dark background.
+[theme]
+base = "dark"
+primaryColor = "#5570ff"
+backgroundColor = "#0b0f1a"
+secondaryBackgroundColor = "#131d33"
+textColor = "#e8eefc"

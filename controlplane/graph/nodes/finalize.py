@@ -193,7 +193,7 @@ def finalize_safe_node(state: Dict[str, Any]) -> Dict[str, Any]:
         and not is_nonanswer
     ):
         try:
-            get_cache().add(
+            get_cache(state.get("cache_ns")).add(   # per-user namespace
                 state.get("guarded_query") or state.get("original_query", ""),
                 ans,
                 meta={

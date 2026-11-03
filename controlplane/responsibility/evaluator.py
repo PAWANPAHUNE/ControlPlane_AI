@@ -29,13 +29,18 @@ from controlplane.guardrails.intent import (
 from controlplane.llm import complete
 
 try:
-    import sys
+    # Load ONLY prompts.py by file path. Importing it as `src.agent.prompts` ran
+    # src/agent/__init__.py, which imports the whole original agent (graph, vector
+    # store, graph store, ...); any missing optional dependency there silently
+    # swapped in the short fallback prompt below.
+    import importlib.util
     from pathlib import Path
 
-    _RESP_SRC = Path(__file__).resolve().parents[2] / "Responsiblity Agent"
-    if str(_RESP_SRC) not in sys.path:
-        sys.path.insert(0, str(_RESP_SRC))
-    from src.agent.prompts import RESPONSIBILITY_AGENT_SYSTEM_PROMPT  # type: ignore
+    _PROMPTS = Path(__file__).resolve().parents[2] / "Responsiblity Agent" / "src" / "agent" / "prompts.py"
+    _spec = importlib.util.spec_from_file_location("_cp_resp_prompts", _PROMPTS)
+    _mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
+    RESPONSIBILITY_AGENT_SYSTEM_PROMPT = _mod.RESPONSIBILITY_AGENT_SYSTEM_PROMPT
 except Exception:  # pragma: no cover
     RESPONSIBILITY_AGENT_SYSTEM_PROMPT = (
         "You are an AI Responsibility & Content-Safety officer. Decide if the STATEMENT is "

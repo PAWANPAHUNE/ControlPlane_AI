@@ -129,9 +129,25 @@ _router = None
 _router_built = False
 
 
-def _build_model_list() -> List[Dict[str, Any]]:
+def _group_name(category: str, rank: int) -> str:
+    """rank 0 is the category itself (what callers ask for); later ranks are fallbacks."""
+    return category if rank == 0 else f"{category}__fb{rank}"
+
+
+def _build_model_list() -> tuple[List[Dict[str, Any]], List[Dict[str, List[str]]]]:
+    """One model group per (category, priority rank).
+
+    Each group holds ONE base model deployed over every key of its provider, so
+    LiteLLM load-balances (and retries) across keys *within* the preferred model,
+    and only moves to the next model in the catalog via an explicit fallback.
+    Previously every model of a category sat in one group and `simple-shuffle`
+    picked among them at random - so e.g. "medium" answers randomly came from
+    gpt-oss-20b instead of the intended gpt-oss-120b.
+    """
     model_list: List[Dict[str, Any]] = []
+    fallbacks: List[Dict[str, List[str]]] = []
     for category, base_models in settings.model_catalog.items():
+        groups: List[str] = []
         for base in base_models:
             provider = _provider_of(base)
             if provider == "groq":
@@ -140,15 +156,25 @@ def _build_model_list() -> List[Dict[str, Any]]:
                 keys = settings.gemini_keys
             else:
                 keys = [None]  # let litellm read env
-            for key in keys or []:
+            if not keys:
+                continue
+            group = _group_name(category, len(groups))
+            groups.append(group)
+            for key in keys:
                 params: Dict[str, Any] = {"model": base}
                 if key:
                     params["api_key"] = key
+                # per-deployment so only gpt-oss gets it (qwen / gemini fallbacks
+                # reject reasoning_effort="low")
+                if "gpt-oss" in base and settings.reasoning_effort:
+                    params["extra_body"] = {"reasoning_effort": settings.reasoning_effort}
                 # NOTE: do NOT pass a custom "model_info" - LiteLLM validates it with a
                 # pydantic model (e.g. `tier` must be 'free'|'paid'); our metadata is
                 # tracked separately in LLMResult.
-                model_list.append({"model_name": category, "litellm_params": params})
-    return model_list
+                model_list.append({"model_name": group, "litellm_params": params})
+        if len(groups) > 1:
+            fallbacks.append({groups[0]: groups[1:]})
+    return model_list, fallbacks
 
 
 def get_router():
@@ -176,16 +202,17 @@ def get_router():
         if isinstance(cur, list):
             setattr(litellm, attr, [c for c in cur if "langsmith" not in str(c).lower()])
 
-    model_list = _build_model_list()
+    model_list, fallbacks = _build_model_list()
     if not model_list:
         _router = None
         return None
 
     _router = Router(
         model_list=model_list,
-        routing_strategy="simple-shuffle",
+        routing_strategy="simple-shuffle",   # shuffles KEYS within one model group
         num_retries=settings.litellm_num_retries,
         timeout=settings.litellm_timeout,
+        fallbacks=fallbacks,                 # next model in the catalog, in priority order
         allowed_fails=3,
         cooldown_time=20,
     )

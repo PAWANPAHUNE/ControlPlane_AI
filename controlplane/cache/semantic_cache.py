@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -150,11 +151,30 @@ class SemanticCache:
         return len(self._entries)
 
 
-_cache: Optional[SemanticCache] = None
+_caches: "OrderedDict[str, SemanticCache]" = OrderedDict()
+_caches_lock = threading.Lock()
+_MAX_NAMESPACES = 256          # LRU bound so many sign-ins can't grow memory forever
 
 
-def get_cache() -> SemanticCache:
-    global _cache
-    if _cache is None:
-        _cache = SemanticCache()
-    return _cache
+def get_cache(namespace: Optional[str] = None) -> SemanticCache:
+    """One isolated cache per namespace (the signed-in user's id in the web app),
+    so one user's answers are never served to - or cleared by - another user.
+    `None`/"" is the shared default used by the CLI scripts and tests."""
+    ns = (namespace or "").strip()
+    with _caches_lock:
+        cache = _caches.get(ns)
+        if cache is None:
+            store = settings.cache_store_dir if not ns else settings.cache_store_dir / _safe_dir(ns)
+            cache = SemanticCache(store_dir=store)
+            _caches[ns] = cache
+            while len(_caches) > _MAX_NAMESPACES:
+                _caches.popitem(last=False)
+        else:
+            _caches.move_to_end(ns)
+        return cache
+
+
+def _safe_dir(ns: str) -> str:
+    import hashlib
+
+    return "u_" + hashlib.sha256(ns.encode("utf-8")).hexdigest()[:24]

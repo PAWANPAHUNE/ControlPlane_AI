@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # --------------------------------------------------------------------------------------
 # Paths
@@ -86,11 +86,12 @@ def _maybe_go_offline() -> None:
         return
     from pathlib import Path as _P
 
-    hub = _P(os.path.expanduser("~/.cache/huggingface/hub"))
+    hub = _P(os.getenv("HF_HOME", os.path.expanduser("~/.cache/huggingface"))) / "hub"
+    nli = os.getenv("CP_NLI_MODEL", "cross-encoder/nli-distilroberta-base").strip()
     needed = [
         "models--sentence-transformers--all-MiniLM-L6-v2",
         "models--BAAI--bge-small-en-v1.5",
-        "models--roberta-large-mnli",
+        "models--" + nli.replace("/", "--"),      # the NLI model actually in use
         "models--unitary--toxic-bert",
         "models--s-nlp--roberta_toxicity_classifier",
     ]
@@ -162,14 +163,16 @@ def _valid_ls_key() -> bool:
 # category -> ordered list of *base* model ids (LiteLLM format, no api_key yet).
 # The router (llm/router.py) expands each of these over every available key of the
 # matching provider and wires cross-provider fallbacks.
-# Models verified available on the provided Groq keys (Jan 2026):
-#   openai/gpt-oss-120b, openai/gpt-oss-20b, compound-beta, qwen/qwen3.6-27b, qwen/qwen3.8-27b
-# Gemini fallback: gemini-2.5-flash (works with the provided key).
-# No llama models. Override any category with CP_MODEL_<CATEGORY>.
+# Models verified available on the provided Groq keys (Nov 2026, via
+# `python -m controlplane.scripts.check_keys`):
+#   openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b
+# (compound-beta and qwen/qwen3.6-27b are NOT served any more - listing them only
+# produced failed round-trips before the router moved on.)
+# The list order is a real PRIORITY order: the router serves the first model
+# (load-balanced across every key) and only falls back to the next on failure.
+# Gemini fallback: gemini-2.5-flash. Override any category with CP_MODEL_<CATEGORY>.
 _GPT120 = "groq/openai/gpt-oss-120b"
 _GPT20 = "groq/openai/gpt-oss-20b"
-_COMPOUND = "groq/compound-beta"
-_QWEN36 = "groq/qwen/qwen3.6-27b"
 _QWEN38 = "groq/qwen/qwen3.8-27b"
 _GEM_FLASH = "gemini/gemini-2.5-flash"
 
@@ -182,11 +185,11 @@ def _cat(*models: str) -> List[str]:
 
 
 _DEFAULT_CATALOG: Dict[str, List[str]] = {
-    # gpt-oss-* first everywhere (fast + reliable); qwen/compound as extra fallbacks.
+    # gpt-oss-* first everywhere (fast + reliable); qwen as an extra fallback.
     "light": _cat(_GPT20, _GPT120),
     "medium": _cat(_GPT120, _GPT20),
-    "heavy": _cat(_GPT120, _GPT20, _COMPOUND, _QWEN38),   # decision-support reasoning
-    "judge": _cat(_GPT120, _GPT20, _QWEN36),              # RAGAS faithfulness
+    "heavy": _cat(_GPT120, _GPT20, _QWEN38),              # decision-support reasoning
+    "judge": _cat(_GPT120, _GPT20),                       # RAGAS faithfulness
     "main_agent": _cat(_GPT120, _GPT20),                  # router (tool calling)
     "suggestion": _cat(_GPT20, _GPT120),
     "responsibility": _cat(_GPT120, _GPT20, _QWEN38),     # violation report (only when flagged)
@@ -237,6 +240,12 @@ class Settings:
     litellm_num_retries: int = field(default_factory=lambda: _i("CP_LITELLM_RETRIES", 1))
     litellm_timeout: float = field(default_factory=lambda: _f("CP_LITELLM_TIMEOUT", 12.0))
     request_max_tokens: int = field(default_factory=lambda: _i("CP_MAX_TOKENS", 1024))
+    # gpt-oss models reason BEFORE answering and that reasoning counts against
+    # max_tokens. At the default ("medium") effort the 220-token RAGAS judge call
+    # failed every time on Groq (json_validate_failed: reasoning used the whole
+    # budget), so RAGAS silently fell back to the lexical heuristic. "low" fixes
+    # that and trims time-to-first-token. Set CP_REASONING_EFFORT="" to send nothing.
+    reasoning_effort: str = field(default_factory=lambda: os.getenv("CP_REASONING_EFFORT", "low").strip().lower())
 
     # ---- Guardrails -------------------------------------------------------------
     guard_jailbreak_similarity: float = field(default_factory=lambda: _f("CP_GUARD_SIM", 0.78))
