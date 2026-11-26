@@ -17,49 +17,25 @@ Local dev   CP_AUTH_DISABLED=1 signs you in as a local user (never set it in pro
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import html
 import os
 import re
 import secrets
-import smtplib
-import ssl
-import threading
 import time
-from collections import deque
-from email.message import EmailMessage
 from typing import Any, Dict, Optional, Tuple
 
 import streamlit as st
 
+from controlplane.api import otp
 from controlplane.app import store
 
 COOKIE = "cp_session"
 SESSION_TTL_S = 14 * 86400
-OTP_TTL_S = 10 * 60
-OTP_MAX_ATTEMPTS = 5
-OTP_PER_EMAIL_15MIN = 3
-OTP_PER_EMAIL_DAY = 10
 OTP_RESEND_COOLDOWN_S = 45
-OTP_GLOBAL_PER_HOUR = int(os.getenv("CP_OTP_GLOBAL_PER_HOUR", "80"))   # protects the SMTP account
-
-_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}$")
-_global_sends: deque = deque()
-_global_lock = threading.Lock()
-_FALLBACK_PEPPER = secrets.token_hex(32)
+OTP_TTL_S = otp.OTP_TTL_S
 
 
 def _flag(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _pepper() -> bytes:
-    return (os.getenv("AUTH_COOKIE_SECRET") or _FALLBACK_PEPPER).encode("utf-8")
-
-
-def _code_hash(email: str, code: str) -> str:
-    return hmac.new(_pepper(), f"{email}|{code}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 # ------------------------------------------------------------- configuration ----
@@ -72,7 +48,7 @@ def google_configured() -> bool:
 
 
 def smtp_configured() -> bool:
-    return bool(os.getenv("SMTP_USER") and os.getenv("SMTP_PASSWORD"))
+    return otp.smtp_configured() or otp.dev_echo()
 
 
 def auth_disabled() -> bool:
@@ -156,117 +132,35 @@ def apply_pending_cookie() -> None:
 
 
 # --------------------------------------------------------------------- OTP ----
-def _global_allow() -> bool:
-    now = time.time()
-    with _global_lock:
-        while _global_sends and _global_sends[0] < now - 3600:
-            _global_sends.popleft()
-        if len(_global_sends) >= OTP_GLOBAL_PER_HOUR:
-            return False
-        _global_sends.append(now)
-        return True
-
-
-def _send_mail(to: str, code: str) -> None:
-    host = os.getenv("SMTP_HOST", "smtp.gmail.com")
-    port = int(os.getenv("SMTP_PORT", "465"))
-    user, pwd = os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"]
-    sender = os.getenv("SMTP_FROM") or user
-    app = os.getenv("CP_APP_NAME", "ControlPlane.ai")
-
-    msg = EmailMessage()
-    msg["Subject"] = f"{code} is your {app} sign-in code"
-    msg["From"] = f"{app} <{sender}>" if "<" not in sender else sender
-    msg["To"] = to
-    msg.set_content(
-        f"Your {app} sign-in code is: {code}\n\n"
-        f"It expires in {OTP_TTL_S // 60} minutes. If you didn't request it, ignore this e-mail."
-    )
-    msg.add_alternative(
-        f"""<div style="font-family:Arial,sans-serif;max-width:420px">
-        <p>Your <b>{html.escape(app)}</b> sign-in code is</p>
-        <p style="font-size:30px;font-weight:700;letter-spacing:6px;margin:12px 0">{code}</p>
-        <p style="color:#555">It expires in {OTP_TTL_S // 60} minutes. If you didn't request it,
-        you can ignore this e-mail.</p></div>""",
-        subtype="html",
-    )
-    ctx = ssl.create_default_context()
-    if port == 465:
-        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as s:
-            s.login(user, pwd)
-            s.send_message(msg)
-    else:
-        with smtplib.SMTP(host, port, timeout=20) as s:
-            s.starttls(context=ctx)
-            s.login(user, pwd)
-            s.send_message(msg)
-
-
-def smtp_selftest() -> Tuple[bool, str]:
-    """Log in to the SMTP server without sending anything."""
-    host = os.getenv("SMTP_HOST", "smtp.gmail.com")
-    port = int(os.getenv("SMTP_PORT", "465"))
-    try:
-        ctx = ssl.create_default_context()
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, context=ctx, timeout=15) as s:
-                s.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as s:
-                s.starttls(context=ctx)
-                s.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
-        return True, f"authenticated to {host}:{port}"
-    except Exception as e:  # noqa: BLE001
-        return False, f"{type(e).__name__}: {str(e)[:120]}"
+smtp_selftest = otp.smtp_selftest
 
 
 def send_code(email: str) -> Tuple[bool, str]:
-    email = (email or "").strip().lower()
-    if not _EMAIL_RE.match(email):
-        return False, "Enter a valid e-mail address."
+    """Streamlit wrapper: per-session resend cool-down + remember the address."""
     ss = st.session_state
     last = ss.get("_otp_last_send", 0.0)
     if time.time() - last < OTP_RESEND_COOLDOWN_S:
         return False, f"Please wait {int(OTP_RESEND_COOLDOWN_S - (time.time() - last))}s before requesting another code."
-    now = time.time()
-    if store.otp_count_since(email, now - 900) >= OTP_PER_EMAIL_15MIN or \
-            store.otp_count_since(email, now - 86400) >= OTP_PER_EMAIL_DAY:
-        return False, "Too many codes requested for this address. Try again later or use Google sign-in."
-    if not _global_allow():
-        return False, "The sign-in service is busy right now. Please try again in a few minutes."
-    code = f"{secrets.randbelow(10 ** 6):06d}"
-    store.otp_store(email, _code_hash(email, code), OTP_TTL_S)
-    try:
-        _send_mail(email, code)
-    except Exception as e:  # noqa: BLE001
-        print(f"[auth] OTP e-mail to {email.split('@')[-1]} failed: {type(e).__name__}: {e}", flush=True)
-        return False, "Couldn't send the e-mail right now. Please try again, or use Google sign-in."
-    ss["_otp_last_send"] = time.time()
-    ss["_otp_email"] = email
-    return True, f"We sent a 6-digit code to {email}. It expires in {OTP_TTL_S // 60} minutes."
+    ok, msg = otp.request_code(email)
+    if ok:
+        ss["_otp_last_send"] = time.time()
+        ss["_otp_email"] = (email or "").strip().lower()
+    return ok, msg
 
 
 def verify_code(email: str, code: str) -> Tuple[bool, str]:
-    email = (email or "").strip().lower()
-    code = re.sub(r"\D", "", code or "")
-    if len(code) != 6:
-        return False, "The code has 6 digits."
-    res = store.otp_check(email, _code_hash(email, code), OTP_MAX_ATTEMPTS)
-    if res == "ok":
-        user = store.upsert_user(email, "", "email")
-        token = secrets.token_urlsafe(32)
-        store.create_session(user["id"], token, SESSION_TTL_S)
-        ss = st.session_state
-        ss["cp_user"] = {**user, "provider": "email"}
-        ss["cp_token"] = token
-        ss["_cookie_op"] = ("set", token)
-        ss.pop("_otp_email", None)
-        return True, "Signed in."
-    if res == "locked":
-        return False, "Too many wrong attempts - request a new code."
-    if res == "expired":
-        return False, "That code has expired - request a new one."
-    return False, "That code isn't right. Check the e-mail and try again."
+    """Streamlit wrapper: on success create the server-side session + cookie."""
+    user, msg = otp.check_code(email, code)
+    if user is None:
+        return False, msg
+    token = secrets.token_urlsafe(32)
+    store.create_session(user["id"], token, SESSION_TTL_S)
+    ss = st.session_state
+    ss["cp_user"] = user
+    ss["cp_token"] = token
+    ss["_cookie_op"] = ("set", token)
+    ss.pop("_otp_email", None)
+    return True, msg
 
 
 # -------------------------------------------------------------------- page ----
