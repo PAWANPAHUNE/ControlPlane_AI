@@ -1,23 +1,22 @@
 ---
-title: ControlPlane.ai
+title: ControlPlane.ai API
 emoji: 🛡️
 colorFrom: indigo
 colorTo: purple
 sdk: docker
 app_port: 7860
 pinned: false
-short_description: Real-time AI governance over multi-KB agentic RAG
+short_description: Pipeline API behind the ControlPlane.ai site
 ---
 
-# ControlPlane.ai
+# ControlPlane.ai — pipeline API
 
-Real-time AI governance over a multi-knowledge-base agentic RAG system: input guardrails,
-semantic cache, LLM routing across 5 knowledge bases, hybrid retrieval (vector + BM25 + RRF),
-parallel performance (RAGAS · XGBoost hallucination classifier · entity drift) and responsibility
-(EU AI Act / NIST knowledge graph · toxicity ensemble) checks, self-reflection retry and
-human-in-the-loop.
+This Space runs the governance pipeline (guardrails, semantic cache, LLM routing
+across 5 knowledge bases, hybrid retrieval, RAGAS / XGBoost / entity-drift and
+responsibility / toxicity audits, self-reflection retry, human-in-the-loop) as a
+private API. It has no user interface of its own.
 
-Sign in with Google or with a one-time code e-mailed to any address. Each account's
-conversations are private.
+The website that uses it is hosted on Vercel; sign in there. Requests to this API
+need a token issued by that site.
 
-**Open the app directly at its `*.hf.space` URL.** Google sign-in does not work inside the embedded frame on this page.
+`GET /api/health` is the only public endpoint.

@@ -1,195 +1,190 @@
-# Deploying ControlPlane.ai (free)
+# Deploying ControlPlane.ai (Vercel site + Hugging Face API, all free)
 
-The app runs as a **Docker Space on Hugging Face** (free CPU tier: 2 vCPU, 16 GB RAM).
-Per-user history lives in a **free Neon Postgres** database. Visitors sign in with
-**Google**, or with a **6-digit code e-mailed** to any address (sent from your Gmail).
-Everything below is free.
+What you end up with:
 
-| Piece | Service (free tier) | Why |
-|---|---|---|
-| App server | Hugging Face Spaces, Docker, CPU basic | 16 GB RAM fits the 6 local models; no card needed |
-| History DB | Neon Postgres (0.5 GB) | persists across Space restarts; wakes in ~0.5 s |
-| Google sign-in | Google Cloud OAuth client | free, no verification needed for e-mail/profile scopes |
-| E-mail codes | Gmail SMTP + App password | 500 e-mails/day |
-| LLMs | Groq (3 keys) | already in your `.env` |
-| Knowledge graph | Neo4j Aura Free (optional) | the bundled triples file is used if it's paused |
-| Stay awake | GitHub Actions cron (`.github/workflows/keepalive.yml`) | free Spaces sleep after 48 h idle |
+| Piece | Where | Free tier | Why |
+|---|---|---|---|
+| **The website** (sign-in, chat, dashboard, workflow, evidence) | **Vercel** | Hobby | this is the URL you share |
+| **The pipeline** (models, knowledge bases, LangGraph) | **Hugging Face Space**, Docker | CPU basic, 16 GB RAM | Vercel can't run 2.5 GB of models; the Space can |
+| Per-user history | **Neon** Postgres | 0.5 GB | survives restarts, wakes in ~0.5 s |
+| Google sign-in | Google Cloud OAuth client | free | no review needed for basic scopes |
+| E-mail codes | Gmail SMTP app password | 500 mails/day | sign in with any e-mail |
+| LLMs | Groq (your 3 keys) | free | already in `.env` |
+| Stay awake | GitHub Actions cron | free | free Spaces sleep after 48 h idle |
 
-How the pieces fit:
-- `start.py` is the container entry point. It writes the Google sign-in config from env vars, starts loading every model in a background thread, then starts Streamlit.
-- Models are baked into the image at build time (`deploy/prefetch_models.py`), so nothing downloads at runtime.
-- Each user's threads, messages and semantic cache are isolated (`controlplane/app/store.py`, `controlplane/cache`). Each query runs on its own LangGraph checkpoint thread.
+How it fits together: the browser loads the site from Vercel, signs in there, and
+the site's server hands the browser a short-lived token. The browser then talks to
+the Space's API directly (streaming answers), and the API checks the token and keeps
+every user's threads, messages and cache separate.
+
+Total time: about 45 minutes, most of it waiting for the first Space build.
 
 ---
 
-## Step 1 - Fix the API keys (5 min)
+## Before you start (5 min)
 
-Run the checker. It never prints keys, only pass/fail per key:
-
-```bash
-python -m controlplane.scripts.check_keys
-```
-
-When this guide was written: Groq #1-#3 **OK**, both Gemini keys **invalid**,
-LangSmith key **not a valid `lsv2_...` key**, Neo4j **OK**.
-
-1. **Gemini (optional fallback).** Create a key at <https://aistudio.google.com/app/apikey>. It must start with `AIza`. Put it in `GEMINI_API_KEYS=` in `.env`, or delete the two dead keys from `.env`. Either way stops the router from trying them.
-2. **LangSmith (optional tracing).** At <https://smith.langchain.com>, go to Settings, then API Keys, and create a key. It starts with `lsv2_`. Set `LANGCHAIN_API_KEY=` and `LANGCHAIN_TRACING_V2=true`.
-3. Run the checker again until the providers you want say OK.
-
-## Step 2 - Create the history database on Neon (3 min)
-
-1. Sign up at <https://neon.tech> with GitHub or Google. No card is needed.
-2. Create a project:
-   - Name: `controlplane`
-   - Postgres: latest version
-   - **Region: AWS US East (N. Virginia)**. This is close to the Space's servers, so database calls stay fast.
-3. On the project dashboard, click **Connect** and copy the connection string. It looks like `postgresql://neondb_owner:...@ep-xxx.us-east-1.aws.neon.tech/neondb?sslmode=require`.
-4. Add it to the root `.env`:
+1. Make sure the code is pushed to GitHub (branch `main`). Vercel deploys from GitHub.
+2. Run the key checker (it never prints secrets):
+   ```bash
+   source .venv/bin/activate        # or your Python 3.12 environment
+   python -m controlplane.scripts.check_keys
    ```
-   DATABASE_URL=postgresql://neondb_owner:...@ep-xxx.us-east-1.aws.neon.tech/neondb?sslmode=require
+   Groq keys must say OK. Gemini is optional (both of your current Gemini keys are invalid; either create a new key at <https://aistudio.google.com/app/apikey> or delete them from `.env`).
+3. Generate two secrets and keep them in a note; you'll paste each in two places:
+   ```bash
+   python -c "import secrets; print('BACKEND_SECRET=' + secrets.token_hex(32))"
+   python -c "import secrets; print('AUTH_SECRET=' + secrets.token_hex(32))"
    ```
-   The tables are created automatically on first start.
 
-## Step 3 - Gmail App password for e-mail codes (3 min)
+## Step 1 — Neon database (3 min)
 
-1. Use the Gmail account that should send the codes. Open <https://myaccount.google.com/security> and turn on **2-Step Verification**.
-2. Open <https://myaccount.google.com/apppasswords>, create one named `ControlPlane`, and copy the 16 characters without spaces.
+1. Sign up at <https://neon.tech> (GitHub or Google login, no card).
+2. **Create project**: name `controlplane`, region **AWS US East (N. Virginia)**, latest Postgres.
+3. Click **Connect**, copy the connection string (`postgresql://neondb_owner:...@ep-xxx.us-east-1.aws.neon.tech/neondb?sslmode=require`).
+4. Add to the root `.env`:
+   ```
+   DATABASE_URL=postgresql://...   (the string you copied)
+   BACKEND_SECRET=...              (from "Before you start")
+   ```
+   Tables are created automatically on first start.
+
+## Step 2 — Gmail app password for e-mail codes (3 min)
+
+1. In the Gmail account that will send codes, turn on **2-Step Verification**: <https://myaccount.google.com/security>.
+2. Create an app password at <https://myaccount.google.com/apppasswords> (name it `ControlPlane`), copy the 16 characters without spaces.
 3. Add to `.env`:
    ```
    SMTP_USER=yourname@gmail.com
    SMTP_PASSWORD=abcdefghijklmnop
    ```
 
-## Step 4 - Hugging Face account + token (3 min)
+## Step 3 — Deploy the API to Hugging Face (15 min, mostly waiting)
 
-1. Sign up at <https://huggingface.co/join>.
-2. Go to <https://huggingface.co/settings/tokens>, click **Create new token**, choose type **Write**, and copy it.
-3. Log in from your machine:
+1. Sign up at <https://huggingface.co/join>. Create a **Write** token at <https://huggingface.co/settings/tokens>.
+2. On your Mac:
    ```bash
    pip install -U huggingface_hub
-   huggingface-cli login        # paste the token
+   huggingface-cli login            # paste the token
    ```
-4. Pick the Space name. This guide uses `controlplane-ai`. Your app URL will be
-   `https://<hf-username>-controlplane-ai.hf.space`. Use your username in lowercase; underscores and dots become `-`.
-
-## Step 5 - Google sign-in client (10 min)
-
-1. Open <https://console.cloud.google.com/>, select the project picker, click **New project**, name it `ControlPlane`, then click **Create** and select it.
-2. Go to **APIs & Services**, then **OAuth consent screen**. It may appear as **Google Auth Platform**; click **Get started**.
-   - App name: `ControlPlane.ai`. Support e-mail: your e-mail. Audience: **External**. Contact e-mail: your e-mail. Click **Create**.
-3. Under **Audience**, click **Publish app**, then **Confirm**.
-   This step is important. While the app is in "Testing", only test users you list can sign in. Publishing is free, and no Google review is needed for the basic `openid`/`email`/`profile` scopes.
-4. Under **Clients**, click **Create client**:
-   - Application type: **Web application**. Name: `ControlPlane Space`.
-   - **Authorized redirect URIs**, add both:
-     - `https://<hf-username>-controlplane-ai.hf.space/oauth2callback`
-     - `http://localhost:7860/oauth2callback` (for local testing)
-   - Click **Create**, then copy the **Client ID** and **Client secret**.
-5. Generate a cookie secret:
+3. Decide the Space name. This guide uses `controlplane-ai`. Its URL will be
+   `https://<hf-username>-controlplane-ai.hf.space` (lowercase; `_` and `.` become `-`).
+4. Deploy (uploads the code + the prebuilt indexes, ~300 MB, and copies your `.env` keys into the Space's encrypted secrets):
    ```bash
-   python -c "import secrets; print(secrets.token_hex(32))"
+   python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --dry-run      # no .env in the list? good
+   python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --push-secrets
    ```
-6. Add to `.env`:
-   ```
-   GOOGLE_CLIENT_ID=xxxxxxxx.apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=GOCSPX-xxxxxxxx
-   AUTH_COOKIE_SECRET=<the 64 hex characters>
-   ```
-   You don't need to set the redirect URI. On Hugging Face it is derived automatically from the Space host.
+5. Watch the build: `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build` (10–15 min the first time). Then the **Container** log should show `[start] serving API on :7860` and, a minute later, `[warmup] done in ...s`.
+6. Check it from your Mac: open `https://<hf-username>-controlplane-ai.hf.space/api/health` — you should see `{"ok":true, ...}`.
+7. In the Space **Settings** confirm visibility is **Public** (a private Space would require a Hugging Face login to reach the API).
 
-## Step 6 - Deploy (one command, ~15 min first build)
+You'll add one more secret (`ALLOWED_ORIGINS`) in Step 6 once you know the site's address.
 
-From the repo root:
+## Step 4 — Google sign-in client (8 min)
 
-```bash
-python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --dry-run          # check the file list (no .env!)
-python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --push-secrets
-```
+1. <https://console.cloud.google.com/> → project picker → **New project** `ControlPlane` → create and select it.
+2. **APIs & Services → OAuth consent screen** (may be called **Google Auth Platform**; click **Get started**): app name `ControlPlane.ai`, your support e-mail, audience **External**, your contact e-mail → **Create**.
+3. **Audience → Publish app → Confirm.** Without this only listed test users can sign in. Publishing is free; no review is needed for the e-mail/profile scopes.
+4. **Clients → Create client**: type **Web application**, name `ControlPlane site`. Under **Authorized redirect URIs** add:
+   - `https://controlplane-ai.vercel.app/api/auth/callback/google`
+   - `http://localhost:3000/api/auth/callback/google` (local testing)
 
-What this does:
-- Creates the Space (Docker SDK).
-- Copies your keys from `.env` into the Space's encrypted **Secrets**. They are never uploaded as files.
-- Uploads the code and the prebuilt indexes (about 300 MB, sent over LFS automatically) in a single commit.
+   If the Vercel project name `controlplane-ai` turns out to be taken in Step 5, come back and replace the host with the one Vercel gives you.
+5. Copy the **Client ID** and **Client secret**.
 
-Then:
-1. Watch the build at `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build`. Installing packages and baking in the models takes about 10–15 minutes the first time.
-2. Switch to the **Container** logs. Startup finishes when you see:
-   `[start] Google sign-in enabled (redirect URI: https://...hf.space/oauth2callback)`
-   and then `[warmup] done in ...s` (about 1–2 minutes after boot).
-3. In the Space **Settings**, check:
-   - **Variables and secrets** lists your keys.
-   - Visibility is **Public**. Private Spaces need a Hugging Face login to view, so visitors couldn't reach your sign-in page.
+## Step 5 — Deploy the site to Vercel (8 min)
 
-To redeploy after code changes, run the same command again. Use `--push-secrets` only when the keys change.
+1. Sign up at <https://vercel.com/signup> with GitHub.
+2. **Add New → Project**, import the `ControlPlane_AI` repository.
+3. In the import screen:
+   - **Project name**: `controlplane-ai` (this becomes `https://controlplane-ai.vercel.app`).
+   - **Root Directory**: click **Edit** and choose **`web`**. This is essential.
+   - Framework preset: Next.js (detected automatically).
+   - **Environment Variables** — add these:
 
-## Step 7 - Verify (5 min)
+     | Name | Value |
+     |---|---|
+     | `AUTH_SECRET` | the AUTH_SECRET you generated |
+     | `AUTH_GOOGLE_ID` | Client ID from Step 4 |
+     | `AUTH_GOOGLE_SECRET` | Client secret from Step 4 |
+     | `BACKEND_URL` | `https://<hf-username>-controlplane-ai.hf.space` |
+     | `NEXT_PUBLIC_BACKEND_URL` | the same URL |
+     | `BACKEND_SECRET` | the BACKEND_SECRET you generated (must match the Space) |
+4. **Deploy**. The build takes 1–2 minutes. Note the final URL (`https://controlplane-ai.vercel.app`).
 
-Open **`https://<hf-username>-controlplane-ai.hf.space`** directly. Don't use the huggingface.co Space page: sign-in is blocked inside its embedded frame.
+## Step 6 — Connect the two (2 min)
 
-1. Sign in with **Google**. You should land in the app.
-2. Ask the demo prompts in the sidebar, then refresh the page. You should still be signed in, and your conversation should be listed.
-3. In another browser or a private window, sign in with a **different e-mail using the code option**. Check that the code e-mail arrives, and that this account sees **none** of the first account's conversations.
-4. Click **Sign out** and refresh. You should see the sign-in page again.
+1. Hugging Face → your Space → **Settings → Variables and secrets → New secret**:
+   - `ALLOWED_ORIGINS` = `https://controlplane-ai.vercel.app` (the exact site URL, no trailing slash).
 
-## Step 8 - Keep it awake (2 min)
+   The Space restarts automatically (about 2 minutes until `[warmup] done`).
+2. If Vercel gave you a different URL, also update the Google redirect URI (Step 4.4).
 
-Free Spaces sleep after 48 hours with no visitors, and the next visitor then waits for a cold start. Two ways to prevent that:
+## Step 7 — Verify (5 min)
 
-- **Option A: GitHub Actions** (the workflow is already in `.github/workflows/keepalive.yml`).
-  1. Push this repo to GitHub.
-  2. In the repo, go to **Settings**, then **Secrets and variables**, **Actions**, **Variables**, and click **New repository variable**: `SPACE_URL` = `https://<hf-username>-controlplane-ai.hf.space`.
-  3. In the **Actions** tab, open **keep-space-awake** and click **Run workflow** once to test it.
-  4. GitHub pauses scheduled workflows in repos with no commits for 60 days. If that happens, re-enable it in the Actions tab.
-- **Option B: <https://cron-job.org>** (free, never expires). Create a job that GETs `https://<hf-username>-controlplane-ai.hf.space/_stcore/health` every 6 hours.
+Open **`https://controlplane-ai.vercel.app`**.
 
-## Step 9 - Neo4j (optional)
+1. If the Space is still starting you'll see **Loading the models** with a progress bar; it switches to the app by itself.
+2. **Continue with Google** → you land in the chat. Pick a demo prompt from the left and send it: the stage path lights up, the answer streams, a verdict stamp appears, and the conversation shows up in the list.
+3. Refresh the page: still signed in, conversation still there.
+4. In a private window, sign in with a **different e-mail using a code**. The code e-mail should arrive within a minute (check spam). This account must see **no** conversations from the first one.
+5. Try `Has my leave request been approved?` to see the human-in-the-loop pause, answer the clarification, and watch it re-run.
+6. **Sign out** → you're back on the sign-in page.
 
-Your Aura database has been populated with the responsibility knowledge graph (719 entities, 3,183 relationships) using `python -m controlplane.scripts.load_neo4j`. Re-running it is safe.
+## Step 8 — Keep the Space awake (2 min)
 
-Aura Free **pauses after a few days without queries**. The app detects this and uses the identical bundled `graph_triples.json` instead, so nothing breaks. To bring Neo4j back, click **Resume** in the Aura console.
+Free Spaces sleep after 48 hours with no requests; the next visitor then waits 1–3 minutes on the "Waking the engine" screen. The repository already contains `.github/workflows/keepalive.yml`:
+
+1. GitHub repo → **Settings → Secrets and variables → Actions → Variables → New repository variable**: `SPACE_URL` = `https://<hf-username>-controlplane-ai.hf.space`.
+2. **Actions → keep-space-awake → Run workflow** once to confirm it passes.
+3. GitHub pauses scheduled workflows after 60 days without commits; re-enable from the Actions tab if that happens. Alternative that never expires: a free job on <https://cron-job.org> that GETs `.../api/health` every 6 hours.
+
+## Updating later
+
+- **Site**: push to `main`; Vercel redeploys automatically.
+- **API**: `python deploy/deploy_hf.py --space <hf-username>/controlplane-ai` (add `--push-secrets` only when keys change).
 
 ---
 
 ## Local development
 
-Use a clean Python 3.12 virtual environment. The Anaconda base env on this Mac segfaults when faiss, torch and xgboost load their OpenMP runtimes together.
-
 ```bash
+# backend (clean Python 3.12 env; the Anaconda base env crashes on faiss+torch+xgboost)
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r deploy/requirements.txt
-CP_HF_ONLINE=1 CP_DETOXIFY_ALLOW_DOWNLOAD=1 CP_AUTH_DISABLED=1 python start.py   # http://localhost:7860
+CP_HF_ONLINE=1 CP_DETOXIFY_ALLOW_DOWNLOAD=1 BACKEND_SECRET=devsecret \
+ALLOWED_ORIGINS=http://localhost:3000 CP_OTP_DEV_ECHO=1 python start.py       # http://localhost:7860
+
+# site
+cd web && npm install && npm run dev                                           # http://localhost:3000
 ```
 
-`CP_AUTH_DISABLED=1` skips sign-in **locally only**. Never set it on the Space.
-Without `DATABASE_URL`, history is stored in `.data/controlplane.db` (SQLite).
-
-Alternatively, run the production image itself:
-
-```bash
-docker build -t controlplane-ai .
-docker run --rm -p 7860:7860 --env-file .env -e CP_AUTH_DISABLED=1 controlplane-ai
-```
+`web/.env.local` holds the dev values (`BACKEND_URL=http://localhost:7860`, `BACKEND_SECRET=devsecret`, …).
+`CP_OTP_DEV_ECHO=1` (only when SMTP is not configured) prints the sign-in code in the on-screen message instead of e-mailing it, so you can sign in locally without Gmail. Never set it on the Space.
+Without `DATABASE_URL`, history goes to `.data/controlplane.db` (SQLite).
+The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 python start.py`.
 
 ## Settings reference
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `DATABASE_URL` | SQLite file | Postgres URL for history (Neon) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `AUTH_COOKIE_SECRET` | - | Google sign-in |
-| `SMTP_USER` / `SMTP_PASSWORD` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) | Gmail, 465 | e-mail codes |
-| `CP_USER_HOURLY_LIMIT` | 40 | questions per user per hour (protects your free LLM quota); 0 = off |
-| `CP_OTP_GLOBAL_PER_HOUR` | 80 | max code e-mails per hour, server-wide |
-| `CP_REASONING_EFFORT` | low | gpt-oss reasoning effort (see "Fixes" below) |
-| `CP_WARMUP_REAL` | 1 | run one real query at boot to warm LLM connections (0 = skip) |
+| Variable | Where | Default | Purpose |
+|---|---|---|---|
+| `BACKEND_SECRET` | Space + Vercel | — | shared secret; signs user tokens, guards auth endpoints |
+| `ALLOWED_ORIGINS` | Space | — | comma list of site origins allowed by CORS |
+| `DATABASE_URL` | Space | SQLite | Neon Postgres for history |
+| `SMTP_USER` / `SMTP_PASSWORD` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) | Space | Gmail 465 | e-mail codes |
+| `CP_USER_HOURLY_LIMIT` | Space | 40 | questions per user per hour (0 = unlimited) |
+| `CP_OTP_GLOBAL_PER_HOUR` | Space | 80 | max code e-mails per hour, server-wide |
+| `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Vercel | — | Auth.js session signing + Google |
+| `BACKEND_URL`, `NEXT_PUBLIC_BACKEND_URL` | Vercel | — | the Space URL (server-side and browser-side) |
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| Google shows `redirect_uri_mismatch` | The URI in step 5.4 must match `https://<user>-<space>.hf.space/oauth2callback` exactly. Check the `[start] ... redirect URI` log line. |
-| Google says "access blocked: app in testing" | Publish the app (step 5.3). |
-| "Sign-in is not configured on this server" | The Space secrets are missing. Check Settings, then Variables and secrets. |
-| Code e-mail never arrives | Check spam. Make sure `SMTP_PASSWORD` is an **App password**, not your Gmail password. `check_keys` shows "SMTP login". |
-| Build fails | Open `?logs=build`. Re-running `deploy_hf.py` retries the build. |
-| First page says "Getting the models ready" | The server just (re)started. It takes about 1–2 minutes, once per restart. The keep-alive prevents most restarts. |
+| Site shows "Waking the engine" for more than 5 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
+| Browser console shows a CORS error / chat says "Couldn't load your conversations" | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |
+| "Your sign-in has expired" right after signing in | `BACKEND_SECRET` differs between Vercel and the Space. Set the same value in both and redeploy the site. |
+| Google: `redirect_uri_mismatch` | The URI in Step 4.4 must be exactly `https://<your-vercel-host>/api/auth/callback/google`. |
+| Google: "access blocked: app is in testing" | Publish the consent screen (Step 4.3). |
+| No code e-mail | Check spam; `SMTP_PASSWORD` must be an **app password**; `python -m controlplane.scripts.check_keys` reports "SMTP login". |
+| Vercel build fails | Root Directory must be `web`. Open the build log; `npm run build` must pass locally first. |
+| Questions blocked with "limit of 40 per hour" | Raise `CP_USER_HOURLY_LIMIT` on the Space (or set 0). |

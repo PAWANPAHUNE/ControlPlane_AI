@@ -22,9 +22,9 @@ jobs:
         run: |
           if [ -z "$SPACE_URL" ]; then echo "SPACE_URL variable not set"; exit 1; fi
           for i in 1 2 3 4 5 6; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$SPACE_URL/_stcore/health" || true)
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$SPACE_URL/api/health" || true)
             echo "attempt $i: HTTP $code"
-            if [ "$code" = "200" ]; then curl -s -o /dev/null --max-time 60 "$SPACE_URL/" ; exit 0; fi
+            if [ "$code" = "200" ]; then exit 0; fi
             sleep 60     # a sleeping Space takes a minute or two to wake
           done
           echo "Space did not report healthy"; exit 1

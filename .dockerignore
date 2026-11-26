@@ -33,3 +33,8 @@ rag_agents/Toxic_RAG/Toxic_RAG/Dataset
 rag_agents/Decision Support Rag/Decision Support Rag/Data/combined_meetings.*
 rag_agents/Decision Support Rag/Decision Support Rag/Data/*.csv
 master_router/performance_branch/hallucination_classifier/processed_data
+
+# ---- the Next.js site lives on Vercel, never in this image ----
+web
+docs
+.superpowers
