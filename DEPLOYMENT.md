@@ -160,6 +160,7 @@ cd web && npm install && npm run dev                                           #
 ```
 
 `web/.env.local` holds the dev values (`BACKEND_URL=http://localhost:7860`, `BACKEND_SECRET=devsecret`, …).
+Add `CP_DISABLE_DETOXIFY=1` to skip the 418 MB Detoxify checkpoint locally (GitHub serves it slowly; the Docker image downloads it at build time on Hugging Face's network). The toxicity ensemble then runs with its two Hugging Face models.
 `CP_OTP_DEV_ECHO=1` (only when SMTP is not configured) prints the sign-in code in the on-screen message instead of e-mailing it, so you can sign in locally without Gmail. Never set it on the Space.
 Without `DATABASE_URL`, history goes to `.data/controlplane.db` (SQLite).
 The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 python start.py`.

@@ -124,7 +124,17 @@ export default function Workspace({ user }: { user: { id: string; email: string;
     setLive({ busy: true, stage, visited, mull: feed.pump(), started, tokens });
     setState({});
 
-    const paint = () => setLive({ busy: true, stage, visited, mull: feed.pump(), started, tokens });
+    // The ticker advances on pipeline events and every ~25 streamed tokens, so it
+    // reads as commentary on the stages rather than filling with repeated phrases.
+    let mull = feed.pump();
+    let sinceTick = 0;
+    const paint = (advance = false) => {
+      if (advance || ++sinceTick >= 25) {
+        mull = feed.pump();
+        sinceTick = 0;
+      }
+      setLive({ busy: true, stage, visited, mull, started, tokens });
+    };
 
     const onEvent = (ev: ChatEvent) => {
       switch (ev.name) {
@@ -136,11 +146,11 @@ export default function Workspace({ user }: { user: { id: string; email: string;
           visited = ev.data.visited;
           feed.addStage(stage);
           setProgress({ stage, visited });
-          paint();
+          paint(true);
           break;
         case "answer_start":
           started = true;
-          paint();
+          paint(true);
           break;
         case "reset":
           tokens = "";
@@ -225,17 +235,17 @@ export default function Workspace({ user }: { user: { id: string; email: string;
   const disabled = live.busy;
 
   return (
-    <div className="h-screen grid grid-rows-[auto_1fr] bg-ink">
-      <header className="flex items-center gap-3 px-3 lg:px-5 h-13 border-b border-rule">
+    <div className="h-screen w-full max-w-full overflow-x-hidden grid grid-rows-[auto_1fr] grid-cols-[minmax(0,1fr)] bg-ink">
+      <header className="flex items-center gap-3 px-3 lg:px-5 h-13 border-b border-rule min-w-0">
         <button className="btn btn-quiet lg:hidden px-2" aria-label="Toggle conversations" onClick={() => setNavOpen((v) => !v)}>
           ☰
         </button>
-        <span className="display font-semibold tracking-wide">ControlPlane.ai</span>
-        <nav className="ml-auto flex items-center gap-1 text-sm" aria-label="Views">
+        <span className="display font-semibold tracking-wide shrink-0">ControlPlane.ai</span>
+        <nav className="ml-auto flex items-center gap-1 text-sm overflow-x-auto whitespace-nowrap min-w-0" aria-label="Views">
           {VIEWS.map((v) => (
             <button
               key={v.id}
-              className={`px-3 py-1.5 rounded ${view === v.id ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              className={`px-2.5 lg:px-3 py-1.5 rounded shrink-0 ${view === v.id ? "bg-raised text-text" : "text-muted hover:text-text"}`}
               onClick={() => setView(v.id)}
               aria-current={view === v.id ? "page" : undefined}
             >
@@ -245,7 +255,7 @@ export default function Workspace({ user }: { user: { id: string; email: string;
         </nav>
       </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[290px_1fr] min-h-0 relative">
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[290px_minmax(0,1fr)] min-h-0 min-w-0 relative">
         <div className={`${navOpen ? "block absolute inset-0 z-20 w-[290px]" : "hidden"} lg:block lg:static h-full min-h-0`}>
           <Sidebar
             user={user}
@@ -272,7 +282,7 @@ export default function Workspace({ user }: { user: { id: string; email: string;
         </div>
         {navOpen && <button className="lg:hidden absolute inset-0 z-10 bg-ink/70" aria-label="Close" onClick={() => setNavOpen(false)} />}
 
-        <main className="min-h-0 flex flex-col">
+        <main className="min-h-0 min-w-0 flex flex-col">
           {banner && (
             <div className="px-4 py-2 text-sm text-hitl border-b border-rule flex items-center gap-3">
               <span>{banner}</span>

@@ -49,7 +49,7 @@ export default function LoginPanel({ googleEnabled, emailEnabled }: { googleEnab
 
   return (
     <main className="min-h-screen grid lg:grid-cols-[1.1fr_1fr]">
-      <section className="px-6 py-12 lg:px-16 lg:py-20 flex flex-col justify-center border-b lg:border-b-0 lg:border-r border-rule">
+      <section className="plot-grid px-6 py-12 lg:px-16 lg:py-20 flex flex-col justify-center border-b lg:border-b-0 lg:border-r border-rule">
         <p className="display text-sm text-muted">ControlPlane.ai</p>
         <h1 className="display text-4xl lg:text-5xl font-semibold leading-[1.05] mt-4 max-w-[18ch]">
           Every answer is audited before you see it.
@@ -83,7 +83,11 @@ export default function LoginPanel({ googleEnabled, emailEnabled }: { googleEnab
 
           {emailEnabled && (
             <>
-              {googleEnabled && <p className="text-faint text-sm text-center my-4">or use any e-mail address</p>}
+              {googleEnabled ? (
+                <p className="text-faint text-sm text-center my-4">or use any e-mail address</p>
+              ) : (
+                <div className="mt-6" />
+              )}
               {step === "email" ? (
                 <form onSubmit={sendCode} className="space-y-3">
                   <label className="block text-sm text-muted" htmlFor="email">

@@ -35,7 +35,7 @@ function Meta({ m }: { m?: HistoryEntry["meta"] }) {
     m.latency_s != null && `${m.latency_s} s`,
   ].filter(Boolean) as string[];
   if (!bits.length) return null;
-  return <p className="text-faint text-xs mt-2">{bits.join("  ·  ")}</p>;
+  return <p className="text-faint text-xs mt-2">{bits.join(", ")}</p>;
 }
 
 export default function ChatView({
@@ -71,7 +71,7 @@ export default function ChatView({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-4 lg:px-8 py-6 space-y-8">
+      <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden scroll-thin px-4 lg:px-8 py-6 space-y-8">
         {history.length === 0 && !live.busy && (
           <div className="max-w-[60ch] text-muted">
             <p className="display text-lg text-text">Ask anything the knowledge bases cover.</p>
@@ -118,13 +118,10 @@ export default function ChatView({
               <MullTicker text={live.mull} />
             </div>
             {live.started && (
-              <div className={`mt-3 ${live.tokens ? "" : "cursor"}`}>
-                {live.tokens ? (
-                  <div className="cursor">
-                    <Markdown text={live.tokens} />
-                  </div>
-                ) : null}
-              </div>
+              <p className="answer mt-3">
+                {live.tokens}
+                <span className="cursor" aria-hidden="true" />
+              </p>
             )}
           </article>
         )}
@@ -133,14 +130,14 @@ export default function ChatView({
 
       <div className="rule px-4 lg:px-8 py-4">
         <form
-          className="flex gap-2 items-end max-w-3xl"
+          className="flex gap-2 items-end w-full max-w-3xl min-w-0"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
           <textarea
-            className="field min-h-12 max-h-40 resize-y"
+            className="field min-h-12 max-h-40 resize-y min-w-0 flex-1"
             rows={1}
             maxLength={2000}
             placeholder={pending ? "Answer the clarification above, or ask something new" : "Ask about refunds, HR policy, Azure, meetings, content safety…"}
