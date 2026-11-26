@@ -109,8 +109,10 @@ def _stream(gen_factory):
         first = next(gen)
     except PermissionError:
         raise HTTPException(404, "thread not found")
-    except LookupError:
-        raise HTTPException(410, "hitl_expired")
+    except LookupError as e:
+        if "hitl_expired" in str(e):
+            raise HTTPException(410, "hitl_expired")
+        raise
     except RuntimeError as e:
         if "rate_limited" in str(e):
             raise HTTPException(429, f"You've reached the limit of {_hourly_limit()} questions per hour "

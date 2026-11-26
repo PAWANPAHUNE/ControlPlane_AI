@@ -22,12 +22,14 @@ Errors raised BEFORE the first event (so the HTTP layer can map them):
     PermissionError  - thread not owned by this user
     LookupError      - resume requested but the HITL checkpoint is gone
     RuntimeError     - "rate_limited"
+    PermissionError  - also when `graph_thread` was paused by a different user
 """
 
 from __future__ import annotations
 
 import time
 import traceback
+from collections import OrderedDict
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 from controlplane.app import store
@@ -35,6 +37,36 @@ from controlplane.app.runner import has_checkpoint, stream_run
 from controlplane.state import Stage
 
 Event = Tuple[str, Dict[str, Any]]
+
+# graph_thread (a paused HITL run) -> user id that owns it. The checkpoint itself
+# holds the original user's state, so a resume must come from the same user -
+# never trust the id in the request body alone. Bounded; entries are dropped on
+# resume or when the checkpoint turns out to be gone.
+_GRAPH_OWNERS: "OrderedDict[str, str]" = OrderedDict()
+_OWNERS_MAX = 2000
+
+
+def remember_graph_owner(graph_thread: str, user_id: str) -> None:
+    _GRAPH_OWNERS[graph_thread] = user_id
+    _GRAPH_OWNERS.move_to_end(graph_thread)
+    while len(_GRAPH_OWNERS) > _OWNERS_MAX:
+        _GRAPH_OWNERS.popitem(last=False)
+
+
+def graph_owner(graph_thread: Optional[str]) -> Optional[str]:
+    return _GRAPH_OWNERS.get(graph_thread or "")
+
+
+def forget_graph_owner(graph_thread: Optional[str]) -> None:
+    _GRAPH_OWNERS.pop(graph_thread or "", None)
+
+
+def rate_limited(user_id: str, hourly_limit: int) -> bool:
+    """True when the user has reached the per-hour question limit. 0 or a negative
+    limit means unlimited (same meaning as the Streamlit app and DEPLOYMENT.md)."""
+    if hourly_limit <= 0:
+        return False
+    return store.count_user_queries_since(user_id, time.time() - 3600) >= hourly_limit
 
 
 def _public_state(state: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,9 +85,15 @@ def run_chat(
 ) -> Iterator[Event]:
     if thread_id and not store.owns_thread(user_id, thread_id):
         raise PermissionError("thread does not belong to this user")
-    if resume is not None and not has_checkpoint(graph_thread):
-        raise LookupError("hitl_expired")
-    if hourly_limit >= 0 and store.count_user_queries_since(user_id, time.time() - 3600) >= hourly_limit:
+    if resume is not None:
+        owner = graph_owner(graph_thread)
+        if owner is not None and owner != user_id:
+            raise PermissionError("paused run does not belong to this user")
+        if owner is None or not has_checkpoint(graph_thread):
+            forget_graph_owner(graph_thread)
+            raise LookupError("hitl_expired")
+        forget_graph_owner(graph_thread)          # consumed; a new interrupt re-registers it
+    if rate_limited(user_id, hourly_limit):
         raise RuntimeError("rate_limited")
 
     if not thread_id:
@@ -96,6 +134,8 @@ def run_chat(
                 entry = {"verdict": "HUMAN-IN-THE-LOOP", "badges": ["HUMAN-IN-THE-LOOP"],
                          "meta": {"route": p.get("selected_kb"), "latency_s": round(time.time() - t0, 2)}}
                 store.add_message(user_id, thread_id, "assistant", q, payload=entry)
+                if p.get("graph_thread"):
+                    remember_graph_owner(str(p["graph_thread"]), user_id)
                 yield ("interrupt", p)
                 yield ("done", {})
                 return

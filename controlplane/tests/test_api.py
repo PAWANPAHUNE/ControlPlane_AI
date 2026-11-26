@@ -73,8 +73,9 @@ def test_run_chat_rejects_foreign_thread_and_rate_limit(store):
     tid = store.create_thread(a["id"], "t")
     with pytest.raises(PermissionError):
         next(run_chat(b["id"], query="hi", thread_id=tid, forced_kb=None))
+    store.add_message(a["id"], tid, "user", "already asked once")
     with pytest.raises(RuntimeError):
-        next(run_chat(a["id"], query="hi", thread_id=None, forced_kb=None, hourly_limit=0))
+        next(run_chat(a["id"], query="hi", thread_id=None, forced_kb=None, hourly_limit=1))
 
 
 def test_run_chat_hitl_expired(store):
@@ -143,13 +144,7 @@ def test_query_validation_and_rate_limit(client, store, monkeypatch):
     a = store.upsert_user("c@x.io", "", "email")
     assert client.post("/api/query", json={"query": ""}, headers=_utok(a["id"])).status_code == 422
     assert client.post("/api/query", json={"query": "x" * 2001}, headers=_utok(a["id"])).status_code == 422
-    monkeypatch.setenv("CP_USER_HOURLY_LIMIT", "0")
-    from fastapi.testclient import TestClient
-
-    from controlplane.api.server import create_app
-
-    r = TestClient(create_app()).post("/api/query", json={"query": "hi"}, headers=_utok(a["id"]))
-    assert r.status_code == 429 and "limit" in r.json()["detail"].lower()
+    # limit semantics (0 = unlimited) are covered by test_hourly_limit_zero_means_unlimited
 
 
 def test_resume_without_checkpoint_is_410(client, store):
@@ -173,3 +168,45 @@ def test_query_stream_and_thread_isolation(client, store):
     assert client.get("/api/threads", headers=_utok(b["id"])).json()["threads"] == []
     assert client.delete(f"/api/threads/{tid}", headers=_utok(a["id"])).json()["ok"] is True
     assert client.get("/api/threads", headers=_utok(a["id"])).json()["threads"] == []
+
+
+# ------------------------------------------------------------ review fixes ----
+def test_hourly_limit_zero_means_unlimited(store):
+    from controlplane.api.chat import rate_limited
+
+    u = store.upsert_user("lim@x.io", "", "email")
+    tid = store.create_thread(u["id"], "t")
+    store.add_message(u["id"], tid, "user", "one question already")
+    assert rate_limited(u["id"], 0) is False       # 0 / negative = unlimited (docs + Streamlit)
+    assert rate_limited(u["id"], -1) is False
+    assert rate_limited(u["id"], 1) is True        # 1 per hour, one already asked
+    assert rate_limited(u["id"], 2) is False
+
+
+def test_rate_limit_via_http_uses_existing_messages(client, store, monkeypatch):
+    a = store.upsert_user("lim2@x.io", "", "email")
+    tid = store.create_thread(a["id"], "t")
+    store.add_message(a["id"], tid, "user", "asked")
+    monkeypatch.setenv("CP_USER_HOURLY_LIMIT", "1")
+    from fastapi.testclient import TestClient
+
+    from controlplane.api.server import create_app
+
+    r = TestClient(create_app()).post("/api/query", json={"query": "hi"}, headers=_utok(a["id"]))
+    assert r.status_code == 429 and "limit of 1 " in r.json()["detail"]
+
+
+def test_resume_graph_thread_must_belong_to_caller(store):
+    from controlplane.api import chat
+    from controlplane.api.chat import run_chat
+
+    a = store.upsert_user("own1@x.io", "", "email")
+    b = store.upsert_user("own2@x.io", "", "email")
+    tid_b = store.create_thread(b["id"], "t")
+    chat.remember_graph_owner("run-abc", a["id"])
+    with pytest.raises(PermissionError):           # B presents A's paused run id
+        next(run_chat(b["id"], query=None, thread_id=tid_b, forced_kb=None, resume="x", graph_thread="run-abc"))
+    tid_a = store.create_thread(a["id"], "t")
+    with pytest.raises(LookupError):               # A owns it but the checkpoint is gone -> expired
+        next(run_chat(a["id"], query=None, thread_id=tid_a, forced_kb=None, resume="x", graph_thread="run-abc"))
+    assert chat.graph_owner("run-abc") is None     # a failed/expired resume forgets the id

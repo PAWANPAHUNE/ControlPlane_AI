@@ -23,6 +23,8 @@ export async function serviceFetch<T>(path: string, body: unknown): Promise<T> {
     headers: { "content-type": "application/json", authorization: `Bearer ${secret}` },
     body: JSON.stringify(body ?? {}),
     cache: "no-store",
+    // a sleeping Space must fail fast, never hang a Vercel function to its limit
+    signal: AbortSignal.timeout(20_000),
   });
   const text = await res.text();
   let data: unknown = null;

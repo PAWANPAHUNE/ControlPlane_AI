@@ -183,10 +183,10 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | Symptom | Fix |
 |---|---|
 | Site shows "Waking the engine" for more than 5 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
-| Browser console shows a CORS error / chat says "Couldn't load your conversations" | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |
-| "Your sign-in has expired" right after signing in | `BACKEND_SECRET` differs between Vercel and the Space. Set the same value in both and redeploy the site. |
+| Site stays on "Waking the engine" although `https://<space>/api/health` works in a new tab (browser console shows a CORS error) | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |
+| Chat shows "unauthorized" right after signing in, or every question fails with "unauthorized" | `BACKEND_SECRET` differs between Vercel and the Space. Set the same value in both and redeploy the site. |
 | Google: `redirect_uri_mismatch` | The URI in Step 4.4 must be exactly `https://<your-vercel-host>/api/auth/callback/google`. |
 | Google: "access blocked: app is in testing" | Publish the consent screen (Step 4.3). |
 | No code e-mail | Check spam; `SMTP_PASSWORD` must be an **app password**; `python -m controlplane.scripts.check_keys` reports "SMTP login". |
 | Vercel build fails | Root Directory must be `web`. Open the build log; `npm run build` must pass locally first. |
-| Questions blocked with "limit of 40 per hour" | Raise `CP_USER_HOURLY_LIMIT` on the Space (or set 0). |
+| Questions blocked with "limit of 40 questions per hour" | Raise `CP_USER_HOURLY_LIMIT` on the Space (0 = unlimited). |
