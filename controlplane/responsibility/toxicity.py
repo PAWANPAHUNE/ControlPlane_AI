@@ -31,10 +31,11 @@ _DETOXIFY_STEMS = {
 
 def _detoxify_cached(variant: str) -> bool:
     """True if the checkpoint is already downloaded, so runtime never blocks on a download."""
-    if os.getenv("CP_DETOXIFY_ALLOW_DOWNLOAD", "").lower() in {"1", "true", "yes"}:
-        return True
+    # an explicit disable wins over an allow-download that may sit in a .env file
     if os.getenv("CP_DISABLE_DETOXIFY", "").lower() in {"1", "true", "yes"}:
         return False
+    if os.getenv("CP_DETOXIFY_ALLOW_DOWNLOAD", "").lower() in {"1", "true", "yes"}:
+        return True
     stem = _DETOXIFY_STEMS.get(variant, "toxic_original")
     hub = Path(os.path.expanduser("~/.cache/torch/hub/checkpoints"))
     if not hub.exists():

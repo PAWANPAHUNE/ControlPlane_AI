@@ -8,7 +8,8 @@ Production entry point (Docker / Hugging Face Space).
    URI - derived from the Space's SPACE_HOST unless AUTH_REDIRECT_URI is set).
 2. Starts the model warm-up in a background thread of THIS process, so models
    load the moment the container boots instead of when the first visitor arrives.
-3. Runs the Streamlit server in the same process (shares the warmed models).
+3. Serves the FastAPI API (default, `CP_SERVE=api`) or the Streamlit UI
+   (`CP_SERVE=streamlit`) in the same process, sharing the warmed models.
 """
 
 from __future__ import annotations
@@ -72,6 +73,19 @@ def main() -> None:
     from controlplane.app import warm  # noqa: E402  (after chdir/sys.path)
 
     warm.start()
+
+    if os.getenv("CP_SERVE", "api").strip().lower() != "streamlit":
+        # production: the FastAPI service behind the Vercel site (one worker so the
+        # warmed models and the in-memory HITL checkpoints live in this process)
+        import uvicorn
+
+        if not os.getenv("BACKEND_SECRET", "").strip():
+            print("[start] WARNING: BACKEND_SECRET is not set - every API call will be rejected (503).", flush=True)
+        print(f"[start] serving API on :{port}  (allowed origins: {os.getenv('ALLOWED_ORIGINS', '') or '-'})",
+              flush=True)
+        uvicorn.run("controlplane.api.server:app", host="0.0.0.0", port=int(port), workers=1,
+                    log_level="info", access_log=False, timeout_keep_alive=75)
+        return
 
     from streamlit.web import cli as stcli
 

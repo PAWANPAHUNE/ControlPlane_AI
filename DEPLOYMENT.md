@@ -151,6 +151,7 @@ Free Spaces sleep after 48 hours with no requests; the next visitor then waits 1
 # backend (clean Python 3.12 env; the Anaconda base env crashes on faiss+torch+xgboost)
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r deploy/requirements.txt
+source deploy/macos_dev_env.sh           # macOS only: unifies the four OpenMP runtimes (else: segfault 139)
 CP_HF_ONLINE=1 CP_DETOXIFY_ALLOW_DOWNLOAD=1 BACKEND_SECRET=devsecret \
 ALLOWED_ORIGINS=http://localhost:3000 CP_OTP_DEV_ECHO=1 python start.py       # http://localhost:7860
 

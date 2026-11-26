@@ -9,6 +9,9 @@ langchain-text-splitters>=0.3
 litellm==1.61.20
 # ---- observability ----
 langsmith>=0.1
+# ---- API (production) ----
+fastapi>=0.116
+uvicorn[standard]>=0.35
 # ---- UI ----
 streamlit>=1.30
 plotly>=5.18

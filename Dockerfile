@@ -44,5 +44,5 @@ ENV HF_HUB_OFFLINE=1 \
 
 EXPOSE 7860
 HEALTHCHECK --interval=60s --timeout=10s --start-period=180s \
-  CMD curl -fsS http://localhost:7860/_stcore/health || exit 1
+  CMD curl -fsS http://localhost:7860/api/health || curl -fsS http://localhost:7860/_stcore/health || exit 1
 CMD ["python", "start.py"]

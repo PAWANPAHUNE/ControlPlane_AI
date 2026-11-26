@@ -141,6 +141,13 @@ def check_smtp() -> None:
     print(f"  [{_OK if ok else _BAD}] SMTP login: {msg}")
 
 
+def check_site_link() -> None:
+    sec, origins = os.getenv("BACKEND_SECRET", "").strip(), os.getenv("ALLOWED_ORIGINS", "").strip()
+    print(f"  [{_OK if len(sec) >= 32 else _WARN}] BACKEND_SECRET "
+          f"{'set' if sec else 'NOT set'}{' (use >= 32 chars)' if sec and len(sec) < 32 else ''} - the Vercel site must use the same value")
+    print(f"  [{_OK if origins else _WARN}] ALLOWED_ORIGINS {origins or 'NOT set (browser calls from the site will be blocked by CORS)'}")
+
+
 def main() -> None:
     print("LLM providers")
     g = check_groq()
@@ -150,6 +157,7 @@ def main() -> None:
     check_neo4j()
     check_db()
     check_smtp()
+    check_site_link()
     print(f"\nworking LLM keys: groq={g}  gemini={m}")
     if os.getenv("CP_LLM_MOCK", "").lower() in {"1", "true", "yes"}:
         print("NOTE: CP_LLM_MOCK is set - the app will NOT call real models.")
