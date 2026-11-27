@@ -1,5 +1,5 @@
 """
-Deploy ControlPlane.ai to a Hugging Face Space (Docker SDK) in ONE commit.
+Deploy ControlPlane.ai to a Hugging Face Space (Gradio SDK, ZeroGPU) in ONE commit.
 
     pip install -U huggingface_hub
     huggingface-cli login                       # or: export HF_TOKEN=hf_xxx (write token)
@@ -10,7 +10,7 @@ Deploy ControlPlane.ai to a Hugging Face Space (Docker SDK) in ONE commit.
 Uploads straight from this working copy - including the prebuilt FAISS/BM25/
 JSON indexes that .gitignore keeps out of GitHub - with large/binary files sent
 via LFS automatically. `deploy/space_README.md` becomes the Space's README.md
-(it carries the Space config: sdk docker, port 7860). Never uploads .env files.
+(it carries the Space config: sdk gradio, app.py). Never uploads .env files.
 
 --push-secrets copies the keys listed in SECRET_KEYS from your environment /
 .env files into the Space's *secrets* (encrypted, not visible in the repo).
@@ -42,10 +42,11 @@ EXCLUDE = [
     "master_router/performance_branch/hallucination_classifier/processed_data/*",
 ]
 ALLOW_DOTFILES = {".dockerignore", ".streamlit/config.toml", ".env.example"}
+HARDWARE = "zero-a10g"   # ZeroGPU; free for personal accounts (max 2 Spaces)
 
 # files the app cannot start without (checked before uploading)
 REQUIRED = [
-    "Dockerfile", "start.py", "deploy/requirements.txt", "deploy/prefetch_models.py",
+    "app.py", "packages.txt", "Dockerfile", "start.py", "deploy/requirements.txt", "deploy/prefetch_models.py",
     "rag_agents/customer_support/faiss_index/index.faiss",
     "rag_agents/customer_support/faiss_index/index.pkl",
     "rag_agents/customer_support/faiss_index/bm25_index.pkl",
@@ -133,9 +134,26 @@ def main() -> None:
         return
 
     from huggingface_hub import CommitOperationAdd, HfApi
+    from huggingface_hub.errors import HfHubHTTPError
 
     api = HfApi(token=os.getenv("HF_TOKEN") or None)
-    api.create_repo(args.space, repo_type="space", space_sdk="docker", private=args.private, exist_ok=True)
+    # Gradio SDK on ZeroGPU: the only compute a FREE personal account may create
+    # (Docker / cpu-basic Spaces now need PRO and fail with 402). The pipeline
+    # never uses the GPU; the host's 16 GB RAM is what matters.
+    try:
+        api.create_repo(args.space, repo_type="space", space_sdk="gradio", space_hardware=HARDWARE,
+                        private=args.private, exist_ok=True)
+    except HfHubHTTPError as e:
+        if e.response is not None and e.response.status_code == 402:
+            sys.exit("Hugging Face refused to create the Space (402). A free account can host at most 2 "
+                     "ZeroGPU Spaces and must be older than 30 days with a verified e-mail; delete an old "
+                     "Space at https://huggingface.co/spaces or subscribe to PRO.\n" + str(e))
+        raise
+    rt = api.get_space_runtime(args.space)
+    current = str(getattr(rt, "requested_hardware", None) or rt.hardware or "")
+    if HARDWARE not in current:
+        print(f"hardware is {current or 'unset'} -> requesting {HARDWARE}")
+        api.request_space_hardware(args.space, HARDWARE)
 
     if args.push_secrets:
         _load_env_files()
@@ -160,13 +178,16 @@ def main() -> None:
     ops = [CommitOperationAdd(path_in_repo=rel, path_or_fileobj=str(p)) for rel, p in files]
     ops.append(CommitOperationAdd(path_in_repo="README.md",
                                   path_or_fileobj=str(ROOT / "deploy" / "space_README.md")))
+    # the Gradio SDK installs the root requirements.txt (and apt packages.txt)
+    ops.append(CommitOperationAdd(path_in_repo="requirements.txt",
+                                  path_or_fileobj=str(ROOT / "deploy" / "requirements.txt")))
     info = api.create_commit(repo_id=args.space, repo_type="space", operations=ops,
                              commit_message="Deploy ControlPlane.ai")
     user, name = args.space.split("/", 1)
     host = f"{user}-{name}".lower().replace("_", "-").replace(".", "-")
     print(f"\nPushed: {info.commit_url}")
     print(f"Build logs: https://huggingface.co/spaces/{args.space}?logs=build")
-    print(f"App URL (share THIS one - sign-in needs the direct URL): https://{host}.hf.space")
+    print(f"API URL (use this as BACKEND_URL / NEXT_PUBLIC_BACKEND_URL on Vercel): https://{host}.hf.space")
 
 
 if __name__ == "__main__":

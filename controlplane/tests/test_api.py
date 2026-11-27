@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 
@@ -210,3 +212,27 @@ def test_resume_graph_thread_must_belong_to_caller(store):
     with pytest.raises(LookupError):               # A owns it but the checkpoint is gone -> expired
         next(run_chat(a["id"], query=None, thread_id=tid_a, forced_kb=None, resume="x", graph_thread="run-abc"))
     assert chat.graph_owner("run-abc") is None     # a failed/expired resume forgets the id
+
+
+# ------------------------------------------------------- Gradio Space entry ----
+def test_space_entry_serves_api_and_status_page(store, monkeypatch):
+    """app.py (Hugging Face Gradio-SDK Space) must expose the same API plus a
+    status page at '/', and must not start the warm-up when it is skipped."""
+    import importlib
+    import sys
+
+    monkeypatch.setenv("BACKEND_SECRET", "s3cret")
+    monkeypatch.setenv("CP_SKIP_WARMUP", "1")
+    from fastapi.testclient import TestClient
+
+    sys.modules.pop("app", None)
+    mod = importlib.import_module("app")
+    c = TestClient(mod.app)
+    assert c.get("/api/health").json()["ok"] is True
+    assert c.get("/api/health").json()["warm"]["step"] == "skipped"
+    assert c.get("/api/threads").status_code == 401
+    page = c.get("/")
+    assert page.status_code == 200 and "gradio" in page.text.lower()
+    # the Space has no build step: models must be allowed to download at boot
+    assert os.environ.get("CP_DETOXIFY_ALLOW_DOWNLOAD") == "1"
+    assert "HF_HUB_OFFLINE" not in os.environ

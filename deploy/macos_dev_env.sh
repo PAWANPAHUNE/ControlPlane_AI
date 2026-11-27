@@ -8,8 +8,20 @@
 #
 #   source deploy/macos_dev_env.sh      # after: python3.12 -m venv .venv && pip install -r deploy/requirements.txt
 #   python start.py
-set -u
-VENV="${VENV:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.venv}"
+#
+# Launch python DIRECTLY from the shell where you sourced this. macOS strips
+# DYLD_LIBRARY_PATH when a protected system binary runs (nohup, sudo, env, open,
+# /bin/sh -c ...), so `nohup python start.py` loads Homebrew's libomp again and
+# segfaults in the warm-up thread.
+# works when sourced from bash OR zsh (the macOS default shell)
+if [ -n "${BASH_SOURCE:-}" ]; then
+  _cp_here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+  _cp_here="$(cd "$(dirname "$(eval 'echo "${(%):-%x}"')")/.." && pwd)"
+else
+  _cp_here="$PWD"
+fi
+VENV="${VENV:-$_cp_here/.venv}"
 SP="$VENV/lib/python3.12/site-packages"
 if [ ! -f "$SP/torch/lib/libomp.dylib" ]; then
   echo "torch not found in $VENV - create the venv and install deploy/requirements.txt first" >&2

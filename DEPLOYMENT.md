@@ -5,7 +5,7 @@ What you end up with:
 | Piece | Where | Free tier | Why |
 |---|---|---|---|
 | **The website** (sign-in, chat, dashboard, workflow, evidence) | **Vercel** | Hobby | this is the URL you share |
-| **The pipeline** (models, knowledge bases, LangGraph) | **Hugging Face Space**, Docker | CPU basic, 16 GB RAM | Vercel can't run 2.5 GB of models; the Space can |
+| **The pipeline** (models, knowledge bases, LangGraph) | **Hugging Face Space**, Gradio SDK on ZeroGPU | 2 Spaces per personal account, 16 GB RAM | Vercel can't run 2.5 GB of models; the Space can. Docker Spaces now need PRO, ZeroGPU Spaces stay free |
 | Per-user history | **Neon** Postgres | 0.5 GB | survives restarts, wakes in ~0.5 s |
 | Google sign-in | Google Cloud OAuth client | free | no review needed for basic scopes |
 | E-mail codes | Gmail SMTP app password | 500 mails/day | sign in with any e-mail |
@@ -60,7 +60,9 @@ Total time: about 45 minutes, most of it waiting for the first Space build.
 
 ## Step 3 — Deploy the API to Hugging Face (15 min, mostly waiting)
 
-1. Sign up at <https://huggingface.co/join>. Create a **Write** token at <https://huggingface.co/settings/tokens>.
+Hugging Face stopped hosting Docker / CPU Spaces for free accounts (creating one fails with `402 Payment Required`). A free **personal** account in good standing (verified e-mail, older than 30 days) may still host **two Gradio Spaces on ZeroGPU** hardware, so the API is deployed as one of those: same code, started by `app.py` instead of the Dockerfile. The pipeline never uses the GPU; the Space is used for its 16 GB of RAM. If you already have two ZeroGPU Spaces, delete one first at <https://huggingface.co/spaces>.
+
+1. Sign up at <https://huggingface.co/join> and verify the e-mail. Create a **Write** token at <https://huggingface.co/settings/tokens>.
 2. On your Mac, inside the project environment (the `(base)` Anaconda prompt does not have these tools):
    ```bash
    source .venv/bin/activate        # prompt changes from (base) to (.venv)
@@ -68,12 +70,12 @@ Total time: about 45 minutes, most of it waiting for the first Space build.
    ```
 3. Decide the Space name. This guide uses `controlplane-ai`. Its URL will be
    `https://<hf-username>-controlplane-ai.hf.space` (lowercase; `_` and `.` become `-`).
-4. Deploy (uploads the code + the prebuilt indexes, ~300 MB, and copies your `.env` keys into the Space's encrypted secrets):
+4. Deploy (creates the Space on ZeroGPU, uploads the code + the prebuilt indexes, ~300 MB, and copies your `.env` keys into the Space's encrypted secrets):
    ```bash
    python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --dry-run      # no .env in the list? good
    python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --push-secrets
    ```
-5. Watch the build: `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build` (10–15 min the first time). Then the **Container** log should show `[start] serving API on :7860` and, a minute later, `[warmup] done in ...s`.
+5. Watch it start: `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build` installs the Python packages (5–10 min the first time). Then the **Container** log shows `[start] serving API on :7860`, the models download (2–4 min, this happens on every restart because a Gradio Space has no image build) and finally `[warmup] done in ...s`. The Space's own page shows "Status: ready" at that point.
 6. Check it from your Mac: open `https://<hf-username>-controlplane-ai.hf.space/api/health` — you should see `{"ok":true, ...}`.
 7. In the Space **Settings** confirm visibility is **Public** (a private Space would require a Hugging Face login to reach the API).
 
@@ -132,7 +134,7 @@ Open **`https://controlplane-ai.vercel.app`**.
 
 ## Step 8 — Keep the Space awake (2 min)
 
-Free Spaces sleep after 48 hours with no requests; the next visitor then waits 1–3 minutes on the "Waking the engine" screen. The repository already contains `.github/workflows/keepalive.yml`:
+Free Spaces sleep after 48 hours with no requests; the next visitor then waits 3–6 minutes on the "Waking the engine" screen (packages are cached, but the models download again). The repository already contains `.github/workflows/keepalive.yml`:
 
 1. GitHub repo → **Settings → Secrets and variables → Actions → Variables → New repository variable**: `SPACE_URL` = `https://<hf-username>-controlplane-ai.hf.space`.
 2. **Actions → keep-space-awake → Run workflow** once to confirm it passes.
@@ -160,10 +162,11 @@ cd web && npm install && npm run dev                                           #
 ```
 
 `web/.env.local` holds the dev values (`BACKEND_URL=http://localhost:7860`, `BACKEND_SECRET=devsecret`, …).
-Add `CP_DISABLE_DETOXIFY=1` to skip the 418 MB Detoxify checkpoint locally (GitHub serves it slowly; the Docker image downloads it at build time on Hugging Face's network). The toxicity ensemble then runs with its two Hugging Face models.
+Add `CP_DISABLE_DETOXIFY=1` to skip the 418 MB Detoxify checkpoint locally (GitHub serves it slowly; the Space downloads it at boot on Hugging Face's network). The toxicity ensemble then runs with its two Hugging Face models.
 `CP_OTP_DEV_ECHO=1` (only when SMTP is not configured) prints the sign-in code in the on-screen message instead of e-mailing it, so you can sign in locally without Gmail. Never set it on the Space.
 Without `DATABASE_URL`, history goes to `.data/controlplane.db` (SQLite).
 The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 python start.py`.
+`python app.py` runs exactly what the Space runs (API + status page); `python start.py` is the Docker image's entry point, kept for any Docker host.
 
 ## Settings reference
 
@@ -182,7 +185,9 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 
 | Symptom | Fix |
 |---|---|
-| Site shows "Waking the engine" for more than 5 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
+| `deploy_hf.py` fails with `402 Payment Required` | Your account already has 2 ZeroGPU Spaces (delete one), or it is younger than 30 days / e-mail not verified (wait or verify), or you are deploying into an **organization** (use your personal account). |
+| Space log shows `Runtime error` right after the packages install | Open the Container log; the first lines name the failing import. Rerun `python deploy/deploy_hf.py --space ...` after fixing. |
+| Site shows "Waking the engine" for more than 8 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
 | Site stays on "Waking the engine" although `https://<space>/api/health` works in a new tab (browser console shows a CORS error) | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |
 | Chat shows "unauthorized" right after signing in, or every question fails with "unauthorized" | `BACKEND_SECRET` differs between Vercel and the Space. Set the same value in both and redeploy the site. |
 | Google: `redirect_uri_mismatch` | The URI in Step 4.4 must be exactly `https://<your-vercel-host>/api/auth/callback/google`. |
