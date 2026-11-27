@@ -5,7 +5,7 @@ What you end up with:
 | Piece | Where | Free tier | Why |
 |---|---|---|---|
 | **The website** (sign-in, chat, dashboard, workflow, evidence) | **Vercel** | Hobby | this is the URL you share |
-| **The pipeline** (models, knowledge bases, LangGraph) | **Hugging Face Space**, Gradio SDK on ZeroGPU | 2 Spaces per personal account, 16 GB RAM | Vercel can't run 2.5 GB of models; the Space can. Docker Spaces now need PRO, ZeroGPU Spaces stay free |
+| **The pipeline** (models, knowledge bases, LangGraph) | **Hugging Face Space**, Gradio SDK on ZeroGPU | 2 Spaces per personal account; RAM is the Spaces default (16 GB), not a ZeroGPU guarantee | Vercel can't run 2.5 GB of models; the Space can. Docker Spaces now need PRO, ZeroGPU Spaces stay free |
 | Per-user history | **Neon** Postgres | 0.5 GB | survives restarts, wakes in ~0.5 s |
 | Google sign-in | Google Cloud OAuth client | free | no review needed for basic scopes |
 | E-mail codes | Gmail SMTP app password | 500 mails/day | sign in with any e-mail |
@@ -186,6 +186,10 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | Symptom | Fix |
 |---|---|
 | `deploy_hf.py` fails with `402 Payment Required` | Your account already has 2 ZeroGPU Spaces (delete one), or it is younger than 30 days / e-mail not verified (wait or verify), or you are deploying into an **organization** (use your personal account). |
+| `deploy_hf.py` fails at `request_space_hardware` / "hardware ... not valid" | Hugging Face renamed the ZeroGPU tier. Rerun with `--space ...` after setting the hardware by hand: Space → **Settings → Hardware → ZeroGPU**, then rerun the deploy command (it only requests hardware when the Space isn't already on ZeroGPU). |
+| Container log: `ImportError` / `spaces` / CUDA mentioned at start, or `torch` fails to import | The ZeroGPU runtime objected to the CPU-only torch build. Paste the first error lines back to me; the fix is a different torch pin in `deploy/requirements.txt`. |
+| Container log: the models load, then the container restarts before `[warmup] done` | Out of memory on this hardware. Paste the log; the fallback is dropping one of the three toxicity models. |
+| Space page shows the status screen but `https://<space>/api/health` is 404 | Hugging Face started the Gradio object instead of `app.py`. Check the Space README has `app_file: app.py` (the deploy script writes it); rerun the deploy. |
 | Space log shows `Runtime error` right after the packages install | Open the Container log; the first lines name the failing import. Rerun `python deploy/deploy_hf.py --space ...` after fixing. |
 | Site shows "Waking the engine" for more than 8 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
 | Site stays on "Waking the engine" although `https://<space>/api/health` works in a new tab (browser console shows a CORS error) | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |

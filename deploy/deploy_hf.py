@@ -167,6 +167,7 @@ def main() -> None:
         # non-secret pipeline tuning (CP_*) -> public Space *variables*, so the hosted
         # app behaves like your local one. Local-only / debug flags are skipped.
         skip = {"CP_LLM_MOCK", "CP_AUTH_DISABLED", "CP_HF_ONLINE", "CP_DETOXIFY_ALLOW_DOWNLOAD",
+                "CP_DISABLE_DETOXIFY",        # local-only shortcut; production runs the full ensemble
                 "CP_DEBUG", "CP_CACHE_DIR", "CP_DB_PATH", "CP_SKIP_WARMUP", "CP_CACHE_PERSIST"}
         tuned = []
         for k, v in sorted(os.environ.items()):
