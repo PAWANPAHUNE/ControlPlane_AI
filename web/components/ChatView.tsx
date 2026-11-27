@@ -157,7 +157,7 @@ export default function ChatView({
           </button>
         </form>
         <p className="text-faint text-xs mt-2">
-          Enter sends, Shift+Enter adds a line. Up to {hourlyLimit} questions per hour per account.
+          Enter sends, Shift+Enter adds a line.{hourlyLimit > 0 ? ` Up to ${hourlyLimit} questions per hour per account.` : ""}
         </p>
       </div>
     </div>
