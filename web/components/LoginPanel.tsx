@@ -217,6 +217,9 @@ export default function LoginPanel({
               {note.text}
             </p>
           )}
+          <p className="text-faint text-xs mt-10">
+            Portfolio project. <a href="/privacy" className="underline underline-offset-4">Privacy</a>
+          </p>
         </div>
       </section>
     </main>
