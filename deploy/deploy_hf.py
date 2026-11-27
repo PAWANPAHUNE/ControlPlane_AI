@@ -111,16 +111,29 @@ def collect() -> list[tuple[str, Path]]:
     return out
 
 
+def merged_env(files, environ=None) -> dict:
+    """Same precedence as controlplane/config.py: each later file overrides the
+    earlier one (root .env, then controlplane/.env), and a variable already set
+    in the real environment wins over both."""
+    from dotenv import dotenv_values
+
+    environ = os.environ if environ is None else environ
+    merged: dict = {}
+    for f in files:
+        f = Path(f)
+        if f.exists():
+            merged.update({k: v for k, v in dotenv_values(f).items() if v})
+    merged.update({k: v for k, v in environ.items() if k in merged or k.startswith("CP_")})
+    return merged
+
+
 def _load_env_files() -> None:
     try:
-        from dotenv import dotenv_values
+        import dotenv  # noqa: F401
     except ImportError:
         return
-    for f in (ROOT / ".env", ROOT / "controlplane" / ".env"):
-        if f.exists():
-            for k, v in dotenv_values(f).items():
-                if v and k not in os.environ:
-                    os.environ[k] = v
+    for k, v in merged_env([ROOT / ".env", ROOT / "controlplane" / ".env"]).items():
+        os.environ[k] = v
 
 
 def main() -> None:
@@ -129,7 +142,10 @@ def main() -> None:
     ap.add_argument("--private", action="store_true", help="create the Space as private")
     ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, upload nothing")
     ap.add_argument("--push-secrets", action="store_true", help="copy SECRET_KEYS from env/.env into Space secrets")
+    ap.add_argument("--secrets-only", action="store_true", help="with --push-secrets: update secrets/variables, upload nothing")
     args = ap.parse_args()
+    if args.secrets_only and not args.push_secrets:
+        ap.error("--secrets-only needs --push-secrets")
 
     missing = [r for r in REQUIRED if not (ROOT / r).exists()]
     if missing:
@@ -188,6 +204,9 @@ def main() -> None:
                 api.add_space_variable(args.space, k, v.split(" #", 1)[0].strip())
                 tuned.append(k)
         print("variables set:", ", ".join(tuned) or "(none)")
+        if args.secrets_only:
+            print("secrets-only: nothing uploaded (the Space restarts by itself)")
+            return
 
     ops = [CommitOperationAdd(path_in_repo=rel, path_or_fileobj=str(p)) for rel, p in files]
     ops.append(CommitOperationAdd(path_in_repo="README.md",

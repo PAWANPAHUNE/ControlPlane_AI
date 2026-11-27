@@ -25,3 +25,18 @@ def test_space_requirements_use_cuda_torch_and_add_spaces():
     # Hugging Face installs its own `spaces` (ZeroGPU client) in every ZeroGPU
     # Space build; pinning it ourselves makes pip fail with ResolutionImpossible
     assert "spaces" not in out
+
+
+def test_env_precedence_matches_the_app(tmp_path):
+    """controlplane/config.py loads root .env then controlplane/.env with
+    override=True, so the package file wins. The deploy script must push the
+    same values the app runs with; a real environment variable still wins."""
+    root = tmp_path / ".env"; pkg = tmp_path / "controlplane" / ".env"
+    pkg.parent.mkdir()
+    root.write_text("GROQ_API_KEYS=root\nGROQ_API_KEY=rootsingle\nSMTP_USER=same\n")
+    pkg.write_text("GROQ_API_KEYS=pkg\nNEO4J_URI=pkg\n")
+    merged = _mod().merged_env([root, pkg], environ={"NEO4J_URI": "shell"})
+    assert merged["GROQ_API_KEYS"] == "pkg"
+    assert merged["GROQ_API_KEY"] == "rootsingle"
+    assert merged["SMTP_USER"] == "same"
+    assert merged["NEO4J_URI"] == "shell"
