@@ -61,10 +61,10 @@ Total time: about 45 minutes, most of it waiting for the first Space build.
 ## Step 3 — Deploy the API to Hugging Face (15 min, mostly waiting)
 
 1. Sign up at <https://huggingface.co/join>. Create a **Write** token at <https://huggingface.co/settings/tokens>.
-2. On your Mac:
+2. On your Mac, inside the project environment (the `(base)` Anaconda prompt does not have these tools):
    ```bash
-   pip install -U huggingface_hub
-   huggingface-cli login            # paste the token
+   source .venv/bin/activate        # prompt changes from (base) to (.venv)
+   hf auth login                    # paste the token, answer "n" to the git credential question
    ```
 3. Decide the Space name. This guide uses `controlplane-ai`. Its URL will be
    `https://<hf-username>-controlplane-ai.hf.space` (lowercase; `_` and `.` become `-`).
