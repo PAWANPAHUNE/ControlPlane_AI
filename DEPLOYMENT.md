@@ -1,5 +1,7 @@
 # Deploying ControlPlane.ai (Vercel site + Hugging Face API, all free)
 
+The reference deployment of this repository runs at **https://controlplane-ai-gold.vercel.app**. Below, `<your-site>` stands for the Vercel host you get in Step 5 (for example `controlplane-ai-gold`). Project names are global on Vercel, so pick the name first, then use it in Step 4.
+
 What you end up with:
 
 | Piece | Where | Free tier | Why |
@@ -85,20 +87,23 @@ You'll add one more secret (`ALLOWED_ORIGINS`) in Step 6 once you know the site'
 
 1. <https://console.cloud.google.com/> → project picker → **New project** `ControlPlane` → create and select it.
 2. **APIs & Services → OAuth consent screen** (may be called **Google Auth Platform**; click **Get started**): app name `ControlPlane.ai`, your support e-mail, audience **External**, your contact e-mail → **Create**.
-3. **Audience → Publish app → Confirm.** Without this only listed test users can sign in. Publishing is free; no review is needed for the e-mail/profile scopes.
-4. **Clients → Create client**: type **Web application**, name `ControlPlane site`. Under **Authorized redirect URIs** add:
-   - `https://controlplane-ai.vercel.app/api/auth/callback/google`
+3. **Branding** — Google keeps **Publish app** greyed out until these are saved:
+   - **Application home page**: `https://<your-site>.vercel.app`
+   - **Application privacy policy link**: `https://<your-site>.vercel.app/privacy` (the site ships this page)
+   - **Authorized domains**: `<your-site>.vercel.app` — the full host. `vercel.app` alone is rejected ("must be a top private domain").
+   - Leave the logo empty: uploading one triggers a Google review.
+4. **Audience → Publish app → Confirm.** Without this only listed test users can sign in. Publishing is free; no review is needed for the e-mail/profile scopes. If the button stays grey, hover it: the tooltip names the missing field.
+5. **Clients → Create client**: type **Web application**, name `ControlPlane site`. Under **Authorized redirect URIs** add:
+   - `https://<your-site>.vercel.app/api/auth/callback/google`
    - `http://localhost:3000/api/auth/callback/google` (local testing)
-
-   If the Vercel project name `controlplane-ai` turns out to be taken in Step 5, come back and replace the host with the one Vercel gives you.
-5. Copy the **Client ID** and **Client secret**.
+6. Copy the **Client ID** and **Client secret**.
 
 ## Step 5 — Deploy the site to Vercel (8 min)
 
 1. Sign up at <https://vercel.com/signup> with GitHub.
 2. **Add New → Project**, import the `ControlPlane_AI` repository.
 3. In the import screen:
-   - **Project name**: `controlplane-ai` (this becomes `https://controlplane-ai.vercel.app`).
+   - **Project name**: your choice; it becomes `https://<your-site>.vercel.app`. If the name is taken, Vercel adds a suffix (this repository's own deployment became `controlplane-ai-gold`); use the final host everywhere below.
    - **Root Directory**: click **Edit** and choose **`web`**. This is essential.
    - Framework preset: Next.js (detected automatically).
    - **Environment Variables** — add these:
@@ -111,19 +116,19 @@ You'll add one more secret (`ALLOWED_ORIGINS`) in Step 6 once you know the site'
      | `BACKEND_URL` | `https://<hf-username>-controlplane-ai.hf.space` |
      | `NEXT_PUBLIC_BACKEND_URL` | the same URL |
      | `BACKEND_SECRET` | the BACKEND_SECRET you generated (must match the Space) |
-4. **Deploy**. The build takes 1–2 minutes. Note the final URL (`https://controlplane-ai.vercel.app`).
+4. **Deploy**. The build takes 1–2 minutes. Note the final URL (`https://<your-site>.vercel.app`).
 
 ## Step 6 — Connect the two (2 min)
 
 1. Hugging Face → your Space → **Settings → Variables and secrets → New secret**:
-   - `ALLOWED_ORIGINS` = `https://controlplane-ai.vercel.app` (the exact site URL, no trailing slash).
+   - `ALLOWED_ORIGINS` = `https://<your-site>.vercel.app` (the exact site URL, no trailing slash).
 
    The Space restarts automatically (about 2 minutes until `[warmup] done`).
-2. If Vercel gave you a different URL, also update the Google redirect URI (Step 4.4).
+2. If Vercel gave you a different host than you used in Step 4, update the Google redirect URI (Step 4.5) and the Branding fields (Step 4.3).
 
 ## Step 7 — Verify (5 min)
 
-Open **`https://controlplane-ai.vercel.app`**.
+Open **`https://<your-site>.vercel.app`**.
 
 1. If the Space is still starting you'll see **Loading the models** with a progress bar; it switches to the app by itself.
 2. **Continue with Google** → you land in the chat. Pick a demo prompt from the left and send it: the stage path lights up, the answer streams, a verdict stamp appears, and the conversation shows up in the list.
@@ -193,10 +198,11 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | Space page shows the status screen but `https://<space>/api/health` is 404 | Hugging Face started the Gradio object instead of `app.py`. Check the Space README has `app_file: app.py` (the deploy script writes it); rerun the deploy. |
 | Space log shows `Runtime error` right after the packages install | Open the Container log; the first lines name the failing import. Rerun `python deploy/deploy_hf.py --space ...` after fixing. |
 | Site shows "Waking the engine" for more than 8 minutes | Open `https://<space>/api/health` directly. If it fails, check the Space's Container logs; if the Space is **paused** (HF pauses Spaces that error repeatedly), click **Restart**. |
-| Site stays on "Waking the engine" although `https://<space>/api/health` works in a new tab (browser console shows a CORS error) | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://controlplane-ai.vercel.app`, no path, no trailing slash). |
+| Site stays on "Waking the engine" although `https://<space>/api/health` works in a new tab (browser console shows a CORS error) | `ALLOWED_ORIGINS` on the Space must equal the site origin exactly (`https://<your-site>.vercel.app`, no path, no trailing slash). |
 | Chat shows "unauthorized" right after signing in, or every question fails with "unauthorized" | `BACKEND_SECRET` differs between Vercel and the Space. Set the same value in both and redeploy the site. |
-| Google: `redirect_uri_mismatch` | The URI in Step 4.4 must be exactly `https://<your-vercel-host>/api/auth/callback/google`. |
-| Google: "access blocked: app is in testing" | Publish the consent screen (Step 4.3). |
+| Google: `redirect_uri_mismatch` | The URI in Step 4.5 must be exactly `https://<your-site>.vercel.app/api/auth/callback/google`. Click **error details** on Google's error page to see the host the site actually sent. |
+| Google: "access blocked: app is in testing" | Publish the consent screen (Step 4.4). |
+| Google: **Publish app** is greyed out | Fill in the Branding home page, privacy link and authorized domain (Step 4.3), save, reload the Audience page. |
 | No code e-mail | Check spam; `SMTP_PASSWORD` must be an **app password**; `python -m controlplane.scripts.check_keys` reports "SMTP login". |
 | Vercel build fails | Root Directory must be `web`. Open the build log; `npm run build` must pass locally first. |
 | Questions blocked with "limit of 40 questions per hour" | Raise `CP_USER_HOURLY_LIMIT` on the Space (0 = unlimited). |
