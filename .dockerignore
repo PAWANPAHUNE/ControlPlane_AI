@@ -14,11 +14,12 @@
 **/.pytest_cache
 .data
 .venv
-.claude
-_to_delete
 
-# ---- docs / plans (not needed at runtime) ----
-implementation_plan-2.md
+# ---- any other hidden top-level folder (editors, local tooling) ----
+.*
+!.streamlit
+
+# ---- notebooks (not needed at runtime) ----
 *.ipynb
 
 # ---- raw datasets & sources: only the prebuilt indexes are read at runtime ----
@@ -37,4 +38,3 @@ master_router/performance_branch/hallucination_classifier/processed_data
 # ---- the Next.js site lives on Vercel, never in this image ----
 web
 docs
-.superpowers

@@ -1,6 +1,6 @@
 """
 "Mulling" ticker for Tab 1 - a stream of short status phrases that reveals
-word-by-word while the pipeline runs, the way Claude shows it is working.
+word-by-word while the pipeline runs, so the user can see the pipeline is working.
 
 Zero added latency: `MullFeed.pump()` is called on the events the runner is
 already emitting (node changes, tokens). It just reveals a few more words of a

@@ -30,9 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 EXCLUDE = [
     ".env", "*/.env", ".env.*", "*/.env.*", ".streamlit/secrets.toml",
     ".git/*", ".github/*", "*/.DS_Store", ".DS_Store", "*/__pycache__/*", "*.pyc",
-    "*/__MACOSX/*", ".pytest_cache/*", "*/.pytest_cache/*", ".data/*", ".venv/*", ".claude/*",
-    "_to_delete/*", "implementation_plan-2.md", "*.ipynb", "README.md",
-    "web/*", "docs/*", ".superpowers/*",          # Vercel site + design docs
+    "*/__MACOSX/*", ".pytest_cache/*", "*/.pytest_cache/*", ".data/*", ".venv/*",
+    "*.ipynb", "README.md",
+    "web/*", "docs/*",                            # Vercel site + docs/media
     "Responsiblity Agent/Dataset/*", "Responsiblity Agent/data/chroma_db/*",
     "Responsiblity Agent/data/chroma_db_local/*", "Responsiblity Agent/data/graph_vis.html",
     "rag_agents/hr_policy/*.pdf", "rag_agents/internal_knowledge/documents/*",

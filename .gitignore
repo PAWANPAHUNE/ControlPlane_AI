@@ -24,7 +24,6 @@ venv/
 env/
 
 # ---- IDEs / editors ----
-.claude/
 .vscode/
 .idea/
 
@@ -41,7 +40,6 @@ data/*.json
 *.index
 
 # ---- Misc ----
-claude.md
 readme_pdf.html
 *.log
 .DS_Store
