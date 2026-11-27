@@ -236,6 +236,12 @@ def test_space_entry_serves_api_and_status_page(store, monkeypatch):
     # the Space has no build step: models must be allowed to download at boot
     assert os.environ.get("CP_DETOXIFY_ALLOW_DOWNLOAD") == "1"
     assert "HF_HUB_OFFLINE" not in os.environ
+    # ZeroGPU refuses a Space with "No @spaces.GPU function detected": one must be
+    # registered and wired to the Gradio page, even though the pipeline is CPU-only
+    assert callable(mod.gpu_probe) and mod.gpu_probe("ping").startswith("ping")
+    assert any(getattr(d.get("fn") if isinstance(d, dict) else d, "fn", None) is mod.gpu_probe
+               or (isinstance(d, dict) and d.get("fn") is mod.gpu_probe)
+               for d in getattr(mod.demo, "fns", {}).values()), "gpu_probe is not a Gradio event handler"
 
 
 def test_space_entry_ignores_runtime_port_variable(store, monkeypatch):

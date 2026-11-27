@@ -43,6 +43,19 @@ EXCLUDE = [
 ]
 ALLOW_DOTFILES = {".dockerignore", ".streamlit/config.toml", ".env.example"}
 HARDWARE = "zero-a10g"   # ZeroGPU; free for personal accounts (max 2 Spaces)
+SPACES_HELPER = "spaces==0.53.0"   # ZeroGPU client; must import before torch (app.py)
+
+
+def space_requirements(text: str) -> str:
+    """deploy/requirements.txt -> the Space's requirements.txt.
+
+    The CPU-only torch index is dropped: ZeroGPU's `spaces` helper reads CUDA
+    fields that the CPU wheel lacks and crashes at import. The standard PyPI
+    torch wheel (CUDA build) runs fine on the CPU. The helper itself is added.
+    """
+    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("--extra-index-url")]
+    lines += ["", "# ---- ZeroGPU runtime client (added by deploy_hf.py) ----", SPACES_HELPER]
+    return "\n".join(lines) + "\n"
 
 # files the app cannot start without (checked before uploading)
 REQUIRED = [
@@ -180,8 +193,8 @@ def main() -> None:
     ops.append(CommitOperationAdd(path_in_repo="README.md",
                                   path_or_fileobj=str(ROOT / "deploy" / "space_README.md")))
     # the Gradio SDK installs the root requirements.txt (and apt packages.txt)
-    ops.append(CommitOperationAdd(path_in_repo="requirements.txt",
-                                  path_or_fileobj=str(ROOT / "deploy" / "requirements.txt")))
+    req = space_requirements((ROOT / "deploy" / "requirements.txt").read_text(encoding="utf-8"))
+    ops.append(CommitOperationAdd(path_in_repo="requirements.txt", path_or_fileobj=req.encode("utf-8")))
     info = api.create_commit(repo_id=args.space, repo_type="space", operations=ops,
                              commit_message="Deploy ControlPlane.ai")
     user, name = args.space.split("/", 1)

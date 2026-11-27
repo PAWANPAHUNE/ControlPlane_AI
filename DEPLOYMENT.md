@@ -75,7 +75,7 @@ Hugging Face stopped hosting Docker / CPU Spaces for free accounts (creating one
    python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --dry-run      # no .env in the list? good
    python deploy/deploy_hf.py --space <hf-username>/controlplane-ai --push-secrets
    ```
-5. Watch it start: `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build` installs the Python packages (5–10 min the first time). Then the **Container** log shows `[start] serving API on :7860`, the models download (2–4 min, this happens on every restart because a Gradio Space has no image build) and finally `[warmup] done in ...s`. The Space's own page shows "Status: ready" at that point.
+5. Watch it start: `https://huggingface.co/spaces/<hf-username>/controlplane-ai?logs=build` installs the Python packages (10–15 min the first time: the standard torch build is about 3 GB). Then the **Container** log shows `[start] serving API on :7860`, the models download (2–4 min, this happens on every restart because a Gradio Space has no image build) and finally `[warmup] done in ...s`. The Space's own page shows "Status: ready" at that point.
 6. Check it from your Mac: open `https://<hf-username>-controlplane-ai.hf.space/api/health` — you should see `{"ok":true, ...}`.
 7. In the Space **Settings** confirm visibility is **Public** (a private Space would require a Hugging Face login to reach the API).
 
@@ -186,6 +186,7 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | Symptom | Fix |
 |---|---|
 | `deploy_hf.py` fails with `402 Payment Required` | Your account already has 2 ZeroGPU Spaces (delete one), or it is younger than 30 days / e-mail not verified (wait or verify), or you are deploying into an **organization** (use your personal account). |
+| Space status shows `No @spaces.GPU function detected during startup` (Space page → the error banner; the container log just ends with "Shutting down") | The deployed `app.py` is older than this guide. Pull `main` and rerun the deploy command; the current entry point registers the required GPU probe. |
 | `deploy_hf.py` fails at `request_space_hardware` / "hardware ... not valid" | Hugging Face renamed the ZeroGPU tier. Rerun with `--space ...` after setting the hardware by hand: Space → **Settings → Hardware → ZeroGPU**, then rerun the deploy command (it only requests hardware when the Space isn't already on ZeroGPU). |
 | Container log: `ImportError` / `spaces` / CUDA mentioned at start, or `torch` fails to import | The ZeroGPU runtime objected to the CPU-only torch build. Paste the first error lines back to me; the fix is a different torch pin in `deploy/requirements.txt`. |
 | Container log: the models load, then the container restarts before `[warmup] done` | Out of memory on this hardware. Paste the log; the fallback is dropping one of the three toxicity models. |

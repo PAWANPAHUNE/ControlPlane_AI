@@ -19,6 +19,13 @@ import os
 import sys
 from pathlib import Path
 
+# ZeroGPU: the `spaces` helper must be imported before torch (it patches torch's
+# CUDA entry points at import). It is effect-free anywhere else (Docker, laptop).
+try:
+    import spaces  # noqa: F401
+except ImportError:  # not installed locally
+    spaces = None  # type: ignore[assignment]
+
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT))
@@ -48,6 +55,17 @@ import gradio as gr  # noqa: E402
 from controlplane.api.server import app as api  # noqa: E402
 
 
+def gpu_probe(text: str = "ping") -> str:
+    """ZeroGPU refuses to run a Space with "No @spaces.GPU function detected during
+    startup", so one GPU-decorated function is registered and wired to the page.
+    The pipeline itself never calls it and runs entirely on the CPU."""
+    return f"{text}: ok"
+
+
+if spaces is not None:
+    gpu_probe = spaces.GPU(duration=5)(gpu_probe)
+
+
 def _status_text() -> str:
     s = warm.status()
     if s.get("done"):
@@ -67,6 +85,10 @@ with gr.Blocks(title="ControlPlane.ai API") as demo:
     )
     status = gr.Markdown(_status_text())
     demo.load(_status_text, outputs=status)
+    with gr.Row():
+        probe_btn = gr.Button("GPU probe (not used by the pipeline)", size="sm", variant="secondary")
+        probe_out = gr.Textbox(label="probe", interactive=False, scale=2)
+    probe_btn.click(gpu_probe, inputs=None, outputs=probe_out)
 
 app = gr.mount_gradio_app(api, demo, path="/")
 
