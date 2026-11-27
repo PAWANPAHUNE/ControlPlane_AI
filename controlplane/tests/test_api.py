@@ -236,3 +236,21 @@ def test_space_entry_serves_api_and_status_page(store, monkeypatch):
     # the Space has no build step: models must be allowed to download at boot
     assert os.environ.get("CP_DETOXIFY_ALLOW_DOWNLOAD") == "1"
     assert "HF_HUB_OFFLINE" not in os.environ
+
+
+def test_space_entry_ignores_runtime_port_variable(store, monkeypatch):
+    """ZeroGPU sets PORT=7861 (and holds that port); a Gradio Space is proxied on
+    7860 (GRADIO_SERVER_PORT). app.py must never bind to PORT."""
+    import importlib
+    import sys
+
+    monkeypatch.setenv("BACKEND_SECRET", "s3cret")
+    monkeypatch.setenv("CP_SKIP_WARMUP", "1")
+    monkeypatch.setenv("PORT", "7861")
+    monkeypatch.delenv("GRADIO_SERVER_PORT", raising=False)
+    sys.modules.pop("app", None)
+    mod = importlib.import_module("app")
+    assert mod.PORT == 7860
+    monkeypatch.setenv("GRADIO_SERVER_PORT", "7865")
+    sys.modules.pop("app", None)
+    assert importlib.import_module("app").PORT == 7865

@@ -24,7 +24,6 @@ os.chdir(ROOT)
 sys.path.insert(0, str(ROOT))
 
 for _k, _v in {
-    "PORT": "7860",
     "HF_HUB_DISABLE_TELEMETRY": "1",
     "TOKENIZERS_PARALLELISM": "false",
     "ANONYMIZED_TELEMETRY": "False",
@@ -34,6 +33,11 @@ for _k, _v in {
     os.environ.setdefault(_k, _v)
 for _k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):   # models are not pre-baked here
     os.environ.pop(_k, None)
+
+# Hugging Face proxies a Gradio Space on GRADIO_SERVER_PORT (7860). The ZeroGPU
+# runtime ALSO exports PORT=7861 and keeps that port for itself, so PORT must be
+# ignored here (binding it fails with "address already in use").
+PORT = int(os.getenv("GRADIO_SERVER_PORT") or 7860)
 
 from controlplane.app import warm  # noqa: E402
 
@@ -69,7 +73,7 @@ app = gr.mount_gradio_app(api, demo, path="/")
 if __name__ == "__main__":
     import uvicorn
 
-    port = int(os.environ["PORT"])
+    port = PORT
     if not os.getenv("BACKEND_SECRET", "").strip():
         print("[start] WARNING: BACKEND_SECRET is not set - every API call will be rejected (503).", flush=True)
     print(f"[start] serving API on :{port}  (allowed origins: {os.getenv('ALLOWED_ORIGINS', '') or '-'})", flush=True)
