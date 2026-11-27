@@ -22,4 +22,6 @@ def test_space_requirements_use_cuda_torch_and_add_spaces():
     out = _mod().space_requirements(src)
     assert "extra-index-url" not in out
     assert "torch==2.12.1" in out and "fastapi==0.116.1" in out
-    assert "spaces==" in out
+    # Hugging Face installs its own `spaces` (ZeroGPU client) in every ZeroGPU
+    # Space build; pinning it ourselves makes pip fail with ResolutionImpossible
+    assert "spaces" not in out

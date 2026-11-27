@@ -43,7 +43,6 @@ EXCLUDE = [
 ]
 ALLOW_DOTFILES = {".dockerignore", ".streamlit/config.toml", ".env.example"}
 HARDWARE = "zero-a10g"   # ZeroGPU; free for personal accounts (max 2 Spaces)
-SPACES_HELPER = "spaces==0.53.0"   # ZeroGPU client; must import before torch (app.py)
 
 
 def space_requirements(text: str) -> str:
@@ -51,10 +50,11 @@ def space_requirements(text: str) -> str:
 
     The CPU-only torch index is dropped: ZeroGPU's `spaces` helper reads CUDA
     fields that the CPU wheel lacks and crashes at import. The standard PyPI
-    torch wheel (CUDA build) runs fine on the CPU. The helper itself is added.
+    torch wheel (CUDA build) runs fine on the CPU. The helper itself (`spaces`)
+    is NOT listed: Hugging Face installs its own pinned copy in every ZeroGPU
+    build, and a second pin makes pip fail with ResolutionImpossible.
     """
     lines = [ln for ln in text.splitlines() if not ln.strip().startswith("--extra-index-url")]
-    lines += ["", "# ---- ZeroGPU runtime client (added by deploy_hf.py) ----", SPACES_HELPER]
     return "\n".join(lines) + "\n"
 
 # files the app cannot start without (checked before uploading)
