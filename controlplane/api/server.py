@@ -166,6 +166,13 @@ def create_app() -> FastAPI:
         ok, message = otp.request_code(body.email)
         return {"ok": ok, "message": message}
 
+    @app.post("/api/auth/otp/issue", dependencies=[Depends(service_auth)])
+    def otp_issue(body: EmailIn):
+        """Same checks and limits as /send, but the site mails the code: this host can't reach SMTP servers."""
+        issued: dict[str, str] = {}
+        ok, message = otp.request_code(body.email, send=lambda _to, code: issued.update(code=code))
+        return {"ok": ok, "message": message, "code": issued.get("code") if ok else None}
+
     @app.post("/api/auth/otp/verify", dependencies=[Depends(service_auth)])
     def otp_verify(body: VerifyIn):
         user, message = otp.check_code(body.email, body.code)

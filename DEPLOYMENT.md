@@ -116,6 +116,8 @@ You'll add one more secret (`ALLOWED_ORIGINS`) in Step 6 once you know the site'
      | `BACKEND_URL` | `https://<hf-username>-controlplane-ai.hf.space` |
      | `NEXT_PUBLIC_BACKEND_URL` | the same URL |
      | `BACKEND_SECRET` | the BACKEND_SECRET you generated (must match the Space) |
+     | `SMTP_USER` | the Gmail address that sends the codes (Hugging Face blocks SMTP, so the site sends them) |
+     | `SMTP_PASSWORD` | its Gmail **app password** |
 4. **Deploy**. The build takes 1–2 minutes. Note the final URL (`https://<your-site>.vercel.app`).
 
 ## Step 6 — Connect the two (2 min)
@@ -180,7 +182,7 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | `BACKEND_SECRET` | Space + Vercel | — | shared secret; signs user tokens, guards auth endpoints |
 | `ALLOWED_ORIGINS` | Space | — | comma list of site origins allowed by CORS |
 | `DATABASE_URL` | Space | SQLite | Neon Postgres for history |
-| `SMTP_USER` / `SMTP_PASSWORD` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) | Space | Gmail 465 | e-mail codes |
+| `SMTP_USER` / `SMTP_PASSWORD` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`) | Vercel | Gmail 465 | e-mail codes (Spaces block SMTP) |
 | `CP_USER_HOURLY_LIMIT` | Space | 40 | questions per user per hour (0 = unlimited) |
 | `CP_OTP_GLOBAL_PER_HOUR` | Space | 80 | max code e-mails per hour, server-wide |
 | `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Vercel | — | Auth.js session signing + Google |
@@ -203,6 +205,6 @@ The old Streamlit UI still runs with `CP_SERVE=streamlit CP_AUTH_DISABLED=1 pyth
 | Google: `redirect_uri_mismatch` | The URI in Step 4.5 must be exactly `https://<your-site>.vercel.app/api/auth/callback/google`. Click **error details** on Google's error page to see the host the site actually sent. |
 | Google: "access blocked: app is in testing" | Publish the consent screen (Step 4.4). |
 | Google: **Publish app** is greyed out | Fill in the Branding home page, privacy link and authorized domain (Step 4.3), save, reload the Audience page. |
-| No code e-mail | Check spam; `SMTP_PASSWORD` must be an **app password**; `python -m controlplane.scripts.check_keys` reports "SMTP login". |
+| No code e-mail, or the code request times out | `SMTP_USER` and `SMTP_PASSWORD` must be set on **Vercel**, then redeploy. Check spam; `SMTP_PASSWORD` must be an **app password**; `python -m controlplane.scripts.check_keys` reports "SMTP login". |
 | Vercel build fails | Root Directory must be `web`. Open the build log; `npm run build` must pass locally first. |
 | Questions blocked with "limit of 40 questions per hour" | Raise `CP_USER_HOURLY_LIMIT` on the Space (0 = unlimited). |

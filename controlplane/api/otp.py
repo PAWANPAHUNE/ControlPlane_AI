@@ -7,7 +7,10 @@ or BACKEND_SECRET), expire after 10 minutes, allow 5 attempts, and are
 rate-limited per address (3 / 15 min, 10 / day) and server-wide
 (CP_OTP_GLOBAL_PER_HOUR, default 80 - protects the Gmail account).
 
-Sending: SMTP_USER / SMTP_PASSWORD (+ SMTP_HOST, SMTP_PORT, SMTP_FROM). When
+Hugging Face Spaces block outgoing SMTP, so in production the web app calls
+/api/auth/otp/issue and mails the code from Vercel (web/lib/mail.ts).
+
+Sending from here: SMTP_USER / SMTP_PASSWORD (+ SMTP_HOST, SMTP_PORT, SMTP_FROM). When
 SMTP is NOT configured and CP_OTP_DEV_ECHO=1 is set (local development / e2e
 tests only), no mail is sent and the code is appended to the returned message.
 """
@@ -39,6 +42,7 @@ OTP_GLOBAL_PER_HOUR = int(os.getenv("CP_OTP_GLOBAL_PER_HOUR", "80"))
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}$")
 _global_sends: deque = deque()
 _global_lock = threading.Lock()
+SMTP_TIMEOUT_S = 8        # tried per IP address; must end before the web app's 20 s limit
 _FALLBACK_PEPPER = secrets.token_hex(32)
 
 
@@ -99,11 +103,11 @@ def send_mail(to: str, code: str) -> None:
     )
     ctx = ssl.create_default_context()
     if port == 465:
-        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as s:
+        with smtplib.SMTP_SSL(host, port, context=ctx, timeout=SMTP_TIMEOUT_S) as s:
             s.login(user, pwd)
             s.send_message(msg)
     else:
-        with smtplib.SMTP(host, port, timeout=20) as s:
+        with smtplib.SMTP(host, port, timeout=SMTP_TIMEOUT_S) as s:
             s.starttls(context=ctx)
             s.login(user, pwd)
             s.send_message(msg)

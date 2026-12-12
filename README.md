@@ -198,7 +198,7 @@ flowchart LR
     PIPE --> IDX["FAISS and BM25 indexes<br/>5 knowledge bases"]
     PIPE --> NEO["Neo4j Aura<br/>compliance graph"]
     API --> DB[("Neon Postgres<br/>users, threads, messages")]
-    API --> MAIL["Gmail SMTP<br/>sign-in codes"]
+    AU --> MAIL["Gmail SMTP<br/>sign-in codes"]
 
     classDef ext fill:#161a21,stroke:#5d6675,color:#edf0f4
     classDef person fill:#161a21,stroke:#9db6ff,color:#edf0f4

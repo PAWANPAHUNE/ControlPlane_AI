@@ -133,6 +133,21 @@ def test_otp_endpoints_need_service_secret(client, store):
     assert r.status_code == 200 and r.json()["ok"] is False
 
 
+def test_otp_issue_hands_the_code_to_the_site_only(client, store, monkeypatch):
+    """Spaces can't reach SMTP servers, so the site sends the mail: the code goes to it, and no mail leaves here."""
+    from controlplane.api import otp
+
+    monkeypatch.setattr(otp, "send_mail", lambda *a: pytest.fail("the backend must not send mail"))
+    body, auth = {"email": "Eve@x.io"}, {"Authorization": "Bearer s3cret"}
+    assert client.post("/api/auth/otp/issue", json=body).status_code == 401
+    r = client.post("/api/auth/otp/issue", json=body, headers=auth).json()
+    assert r["ok"] is True and len(r["code"]) == 6 and r["code"] not in r["message"]
+    v = client.post("/api/auth/otp/verify", json={"email": "eve@x.io", "code": r["code"]}, headers=auth).json()
+    assert v["ok"] is True and v["user"]["email"] == "eve@x.io"
+    bad = client.post("/api/auth/otp/issue", json={"email": "bad"}, headers=auth).json()
+    assert bad["ok"] is False and bad["code"] is None
+
+
 def test_meta_threads_cache_for_user(client, store):
     a = store.upsert_user("m@x.io", "", "email")
     m = client.get("/api/meta", headers=_utok(a["id"])).json()
