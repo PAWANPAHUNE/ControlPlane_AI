@@ -11,7 +11,7 @@ type Step = "email" | "code";
 // Auth.js redirects here with ?error=<code>; say what happened in plain words.
 const ERROR_TEXT: Record<string, string> = {
   backend: "You signed in, but the pipeline server was still waking up so your account couldn't be linked. Wait for the status below to say ready, then sign in again.",
-  AccessDenied: "That Google account's e-mail address isn't verified, so it can't be used here. Try another account or an e-mail code.",
+  AccessDenied: "That Google account's e-mail address isn't verified, so it can't be used here. Try another account.",
   Configuration: "The pipeline server didn't answer during sign-in. It is probably waking up; wait a minute and try again.",
   CallbackRouteError: "The pipeline server didn't answer during sign-in. It is probably waking up; wait a minute and try again.",
   OAuthCallbackError: "Google sign-in was cancelled or timed out. Please try again.",
